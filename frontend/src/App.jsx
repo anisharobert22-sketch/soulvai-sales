@@ -12,6 +12,10 @@ import MePage from "./pages/MePage.jsx";
 import OwnerPage from "./pages/OwnerPage.jsx";
 import { startAutoSync, refreshContactCache } from "./lib/outbox.js";
 import { askNotificationPermission, scheduleFollowUps } from "./lib/native.js";
+import { setCaptureHook } from "./lib/outbox.js";
+import { onCaptureSent } from "./lib/meetings.js";
+
+setCaptureHook(onCaptureSent);
 
 function RequireAuth({ children }) {
   const { session } = useAuth();

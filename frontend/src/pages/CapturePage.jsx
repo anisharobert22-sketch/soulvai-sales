@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.js";
 import { COLORS } from "../constants/theme.js";
 import ContactPicker from "../components/ContactPicker.jsx";
 import TemperatureButtons from "../components/TemperatureButtons.jsx";
 import ProductChips from "../components/ProductChips.jsx";
 import VoiceNoteRecorder from "../components/VoiceNoteRecorder.jsx";
-import { allItems, newId, onChange, queueCapture, queueReminder } from "../lib/outbox.js";
+import { allItems, newId, onChange, queueCapture } from "../lib/outbox.js";
+import { addMeeting, fmtMeeting, undoMeeting } from "../lib/meetings.js";
+import { isNative } from "../lib/native.js";
 import { useOnline } from "../lib/useOnline.js";
 
 const label = { font: "600 12px Inter, sans-serif", letterSpacing: ".05em", textTransform: "uppercase", color: COLORS.inkSoft };
@@ -26,12 +28,6 @@ function useLocation() {
   return { geo, state };
 }
 
-function fmtWhen(iso) {
-  const d = new Date(iso);
-  const day = d.toLocaleDateString("en-IN", { weekday: "short" });
-  return `${day} ${d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false })}`;
-}
-
 export default function CapturePage() {
   const online = useOnline();
   const loc = useLocation();
@@ -42,7 +38,9 @@ export default function CapturePage() {
   const [tx, setTx] = useState(null); // { state, transcript, transcript_en, transcript_lang, followup, error }
   const [showTamil, setShowTamil] = useState(false);
   const [note, setNote] = useState("");
-  const [followupAdded, setFollowupAdded] = useState(false);
+  const [meeting, setMeeting] = useState(null); // { handle, calendar, when } once added
+  const [meetingUndone, setMeetingUndone] = useState(false);
+  const adding = useRef(false);
   const [today, setToday] = useState([]);
   const [message, setMessage] = useState("");
 
@@ -57,7 +55,7 @@ export default function CapturePage() {
 
   async function onRecorded(blob, seconds) {
     setVoice({ blob, seconds, url: URL.createObjectURL(blob) });
-    setFollowupAdded(false);
+    setMeeting(null); setMeetingUndone(false);
     if (!navigator.onLine) {
       setTx({ state: "later" });
       return;
@@ -77,14 +75,39 @@ export default function CapturePage() {
 
   function clearVoice() {
     if (voice?.url) URL.revokeObjectURL(voice.url);
-    setVoice(null); setTx(null); setNote(""); setFollowupAdded(false);
+    setVoice(null); setTx(null); setNote(""); setMeeting(null); setMeetingUndone(false);
+  }
+
+  // Redo throws away the recording, so a meeting it added goes too.
+  async function redo() {
+    if (meeting) await undoMeeting(meeting.handle);
+    clearVoice();
   }
 
   async function addFollowup() {
-    if (!tx?.followup || !contact) return;
-    await queueReminder({ contact_id: contact.id, due_at: tx.followup, note: `${contact.name}: ${(note || "").slice(0, 120)}` }, contact.name);
-    setFollowupAdded(true);
+    if (!tx?.followup || !contact || adding.current) return;
+    adding.current = true;
+    try {
+      const r = await addMeeting({ contact, whenIso: tx.followup, note: (note || tx.transcript_en || "").trim(), geo: loc.geo });
+      setMeeting({ ...r, when: tx.followup }); setMeetingUndone(false);
+    } finally { adding.current = false; }
   }
+
+  async function undo() {
+    if (!meeting) return;
+    await undoMeeting(meeting.handle);
+    setMeeting(null); setMeetingUndone(true);
+  }
+
+  // In the Android app a meeting time heard in the note is added by itself
+  // (calendar + ringing follow-up) as soon as both the time and the contact
+  // are known; Undo takes it back. On the website it waits for a tap.
+  useEffect(() => {
+    if (!isNative() || meeting || meetingUndone || tx?.state !== "done" || !tx.followup || !contact) return;
+    if (Date.parse(tx.followup) <= Date.now()) return;
+    addFollowup();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tx, contact, meeting, meetingUndone]);
 
   async function save() {
     if (!contact || !temperature) return;
@@ -100,6 +123,10 @@ export default function CapturePage() {
       transcript_en: tx?.state === "done" ? tx.transcript_en : null,
       transcript_lang: tx?.state === "done" ? tx.transcript_lang : null,
       captured_at: new Date().toISOString(),
+      contact_phone: contact.phone || null,
+      // The phone already dealt with any meeting in this note (added it,
+      // or the salesperson undid it), so the after-sync check skips it.
+      followup_handled: tx?.state === "done",
     }, contact.name);
     setMessage(navigator.onLine ? `Saved: ${contact.name}` : `Saved on phone: ${contact.name}. It sends when signal returns.`);
     setContact(null); setTemperature(null); setProducts([]); clearVoice();
@@ -149,7 +176,7 @@ export default function CapturePage() {
                 {showTamil ? "English" : "தமிழ்"}
               </button>
             )}
-            <button type="button" onClick={clearVoice} style={{ height: "44px", padding: "0 10px", borderRadius: "10px", border: `1.5px solid ${COLORS.border}`, background: COLORS.parchment, font: "600 13px Inter, sans-serif", cursor: "pointer" }}>Redo</button>
+            <button type="button" onClick={redo} style={{ height: "44px", padding: "0 10px", borderRadius: "10px", border: `1.5px solid ${COLORS.border}`, background: COLORS.parchment, font: "600 13px Inter, sans-serif", cursor: "pointer" }}>Redo</button>
           </div>
           <div style={{ fontSize: "12px", color: tx?.state === "failed" ? COLORS.correction : COLORS.inkSoft }}>
             {tx?.state === "working" && "Making the transcript…"}
@@ -162,17 +189,35 @@ export default function CapturePage() {
             <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Notes about the customer"
               style={{ resize: "none", border: `1px solid ${COLORS.border}`, borderRadius: "8px", background: "#FFFDF8", padding: "8px 10px", font: `400 14px/1.45 ${showTamil ? "'Noto Sans Tamil', " : ""}Inter, sans-serif`, color: COLORS.ink }} />
           </label>
-          {tx?.state === "done" && tx.followup && (
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", minHeight: "40px", padding: "0 4px 0 10px", borderRadius: "10px", background: "#E8F0EC" }}>
-              <span style={{ flex: 1, fontSize: "13px", fontWeight: 600, color: COLORS.ledgerGreenDeep }}>
-                {followupAdded ? `Follow-up set: ${fmtWhen(tx.followup)}` : `Found in note: follow-up ${fmtWhen(tx.followup)}`}
-              </span>
-              <button type="button" onClick={addFollowup} disabled={followupAdded || !contact}
-                style={{ height: "36px", padding: "0 12px", borderRadius: "8px", border: "none", background: followupAdded ? COLORS.inkSoft : COLORS.ledgerGreen, color: COLORS.textOnAccent, font: "600 13px Inter, sans-serif", cursor: "pointer" }}>
-                {followupAdded ? "✓ Added" : contact ? "Add" : "Pick contact first"}
-              </button>
-            </div>
-          )}
+          {tx?.state === "done" && tx.followup && (() => {
+            const when = fmtMeeting(tx.followup);
+            const past = Date.parse(tx.followup) <= Date.now();
+            let text, color = COLORS.ledgerGreenDeep, action = null;
+            if (meeting) {
+              text = meeting.calendar === "added" ? `Added to calendar: ${when} · Meeting with ${contact?.name || "this shop"}`
+                : meeting.calendar === "denied" ? `Follow-up set: ${when}. Calendar not allowed — allow Calendar for SoulvAI Sales in phone Settings to add meetings there.`
+                : meeting.calendar === "failed" ? `Follow-up set: ${when}. Could not add it to the calendar on this phone.`
+                : `Follow-up set: ${when}. It rings at that time.`;
+              if (meeting.calendar === "denied" || meeting.calendar === "failed") color = COLORS.correction;
+              action = { label: "Undo", onClick: undo, bg: COLORS.ink };
+            } else if (past) {
+              text = `Time in the note (${when}) has already passed`; color = COLORS.inkSoft;
+            } else if (!contact) {
+              text = `Meeting heard: ${when}. Pick who you met to add it.`; color = COLORS.inkSoft;
+            } else {
+              text = meetingUndone ? `Removed. Meeting heard: ${when}` : `Meeting heard: ${when}`;
+              action = { label: isNative() ? "Add to calendar" : "Add follow-up", onClick: addFollowup, bg: COLORS.ledgerGreen };
+            }
+            return (
+              <div role="status" style={{ display: "flex", alignItems: "center", gap: "8px", minHeight: "44px", padding: "4px 4px 4px 10px", borderRadius: "10px", background: "#E8F0EC" }}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={COLORS.ledgerGreen} strokeWidth="2" aria-hidden="true" style={{ flex: "none" }}><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></svg>
+                <span style={{ flex: 1, fontSize: "13px", fontWeight: 600, lineHeight: 1.35, color }}>{text}</span>
+                {action && (
+                  <button type="button" onClick={action.onClick} style={{ flex: "none", height: "36px", padding: "0 12px", borderRadius: "8px", border: "none", background: action.bg, color: COLORS.textOnAccent, font: "600 13px Inter, sans-serif", cursor: "pointer" }}>{action.label}</button>
+                )}
+              </div>
+            );
+          })()}
         </section>
       )}
 

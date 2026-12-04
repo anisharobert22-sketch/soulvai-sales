@@ -67,4 +67,16 @@ router.patch("/:id/complete", async (req, res) => {
   res.json(rows[0]);
 });
 
+// Undo of a follow-up the app added by itself from a voice note. Only the
+// person it is assigned to (or an admin of the same organization).
+router.delete("/:id", async (req, res) => {
+  const { rows } = await query(
+    `DELETE FROM follow_up_reminders WHERE id = $1 AND org_id = $2 AND (assigned_to = $3 OR $4)
+     RETURNING id`,
+    [req.params.id, req.user.org_id, req.user.sub, req.user.role === "admin"]
+  );
+  if (!rows.length) return res.status(404).json({ error: "Reminder not found" });
+  res.status(204).end();
+});
+
 module.exports = router;
