@@ -24,4 +24,19 @@ router.post("/transcribe", upload.single("audio"), async (req, res) => {
   }
 });
 
+// A business card photo, read by Google (phones read cards themselves; this
+// is for the website and for cards the phone could not read). Not kept.
+const cardUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 6 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => cb(null, /^image\//.test(file.mimetype)) });
+router.post("/read-card", cardUpload.single("card"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "A photo of the card is required" });
+  if (!(await speech.isAvailable())) return res.status(503).json({ error: "Card reading is not switched on for this server. Type the details instead." });
+  try {
+    res.json({ lines: await speech.readCardText(req.file.buffer) });
+  } catch (err) {
+    console.error("read-card failed:", err.message);
+    res.status(502).json({ error: "Couldn't read the card just now. Try again, or type the details." });
+  }
+});
+
 module.exports = router;

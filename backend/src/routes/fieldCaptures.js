@@ -19,7 +19,7 @@ function withFollowUp(capture) {
 router.use(requireAuth);
 
 const UPLOADS = path.join(__dirname, "..", "..", "uploads");
-const PHOTO_FIELDS = { board_photos: "board", software_photos: "software" };
+const PHOTO_FIELDS = { board_photos: "board", software_photos: "software", card_photo: "card" };
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
     const dir = path.join(UPLOADS, PHOTO_FIELDS[file.fieldname] ? "photos" : "voice-notes");
@@ -31,12 +31,12 @@ const storage = multer.diskStorage({
 // phone has already shrunk to about 300 KB.
 const upload = multer({
   storage,
-  limits: { fileSize: 5 * 1024 * 1024, files: 7 },
+  limits: { fileSize: 5 * 1024 * 1024, files: 8 },
   fileFilter: (req, file, cb) => {
     if (PHOTO_FIELDS[file.fieldname] && !/^image\//.test(file.mimetype)) return cb(Object.assign(new Error("Photos must be images"), { status: 400 }));
     cb(null, true);
   },
-}).fields([{ name: "voice_note", maxCount: 1 }, { name: "board_photos", maxCount: 3 }, { name: "software_photos", maxCount: 3 }]);
+}).fields([{ name: "voice_note", maxCount: 1 }, { name: "board_photos", maxCount: 3 }, { name: "software_photos", maxCount: 3 }, { name: "card_photo", maxCount: 1 }]);
 const DM_ROLES = ["Owner", "Partner", "Manager", "Accountant"];
 
 function removeFiles(req) {

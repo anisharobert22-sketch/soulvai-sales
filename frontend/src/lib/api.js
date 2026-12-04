@@ -65,4 +65,5 @@ export const api = {
   getReportDetails: (params) => request(`/reports/details?${new URLSearchParams(Object.fromEntries(Object.entries(params).filter(([, v]) => v != null && v !== "")))}`),
   getShopHistory: (contactId) => request(`/reports/shop/${contactId}`),
   transcribe: (formData) => request("/voice/transcribe", { method: "POST", body: formData, isMultipart: true }),
+  readCard: (formData) => request("/voice/read-card", { method: "POST", body: formData, isMultipart: true }),
 };

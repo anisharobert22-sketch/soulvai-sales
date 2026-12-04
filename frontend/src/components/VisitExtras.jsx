@@ -114,6 +114,7 @@ export function DecisionMaker({ value, onChange, followup }) {
 
 // value: { board: [{ blob, url }], software: [...] }
 const KINDS = [["board", "Shop name board"], ["software", "Their current software"]];
+const VIEW_KINDS = [["card", "Business card"], ...KINDS];
 export function PhotoGroups({ value, onChange }) {
   const [sheet, setSheet] = useState(null);
   const [error, setError] = useState("");
@@ -198,7 +199,7 @@ export function PhotoStrip({ photos }) {
   const src = (p) => `${api.API_BASE}${p.url}`;
   return (
     <>
-      {KINDS.map(([kind, title]) => {
+      {VIEW_KINDS.map(([kind, title]) => {
         const list = photos.filter((p) => p.kind === kind);
         if (!list.length) return null;
         return (

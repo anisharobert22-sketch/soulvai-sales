@@ -107,4 +107,26 @@ function findFollowUp(text, now = new Date()) {
   return new Date(t).toISOString();
 }
 
-module.exports = { isAvailable, transcribe, findFollowUp };
+// Business card photo -> lines of text, for phones whose own reader found no
+// mobile number (e.g. a Tamil card) and for the website, which has no
+// on-phone reader. Google Cloud Vision, English and Tamil.
+async function readCardText(buffer) {
+  const data = await google("https://vision.googleapis.com/v1/images:annotate", {
+    requests: [{ image: { content: buffer.toString("base64") }, features: [{ type: "TEXT_DETECTION" }], imageContext: { languageHints: ["en", "ta"] } }],
+  });
+  const r = data.responses?.[0] || {};
+  if (r.error) throw new Error(`vision: ${r.error.message}`);
+  const text = r.fullTextAnnotation?.text || r.textAnnotations?.[0]?.description || "";
+  // Height of each line's text, from the word boxes, so the biggest line
+  // (usually the shop name) can be told apart.
+  const words = (r.textAnnotations || []).slice(1).map((w) => {
+    const ys = (w.boundingPoly?.vertices || []).map((v) => v.y || 0);
+    return { t: w.description, h: ys.length ? Math.max(...ys) - Math.min(...ys) : 0 };
+  });
+  return text.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
+    const hs = words.filter((w) => line.includes(w.t)).map((w) => w.h);
+    return { text: line, height: hs.length ? Math.round(hs.reduce((a, b) => a + b, 0) / hs.length) : 0 };
+  });
+}
+
+module.exports = { isAvailable, transcribe, findFollowUp, readCardText };
