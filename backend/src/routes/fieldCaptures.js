@@ -47,6 +47,16 @@ router.post("/", upload.single("voice_note"), async (req, res) => {
   }
 
   let cardId = pipeline_card_id || null;
+  // A repeat visit to a shop updates its open lead instead of adding a
+  // second card for the same shop to the board.
+  if (!cardId) {
+    const open = await query(
+      `SELECT id FROM pipeline_cards WHERE org_id = $1 AND contact_id = $2 AND stage NOT IN ('closed_won', 'closed_lost')
+       ORDER BY updated_at DESC LIMIT 1`,
+      [req.user.org_id, contact_id]
+    );
+    cardId = open.rows[0]?.id || null;
+  }
   if (cardId) {
     const owned = await query("SELECT id FROM pipeline_cards WHERE id = $1 AND org_id = $2", [cardId, req.user.org_id]);
     if (!owned.rows.length) return res.status(404).json({ error: "pipeline_card_id not found for this org" });

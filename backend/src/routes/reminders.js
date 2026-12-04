@@ -10,12 +10,16 @@ router.use(requireAuth);
 // snooze has already lapsed - a snoozed reminder simply doesn't show up
 // again until its snoozed_until passes.
 router.get("/mine", async (req, res) => {
+  // include_snoozed=1: the Android app plans its rings for snoozed
+  // follow-ups too (at their snoozed_until), so it asks for all of them.
+  const withSnoozed = req.query.include_snoozed === "1";
   const { rows } = await query(
-    `SELECT * FROM follow_up_reminders
-     WHERE assigned_to = $1 AND completed_at IS NULL
-       AND (snoozed_until IS NULL OR snoozed_until <= now())
-     ORDER BY due_at ASC`,
-    [req.user.sub]
+    `SELECT r.*, c.name AS contact_name, c.phone AS contact_phone
+     FROM follow_up_reminders r LEFT JOIN contacts c ON c.id = r.contact_id
+     WHERE r.assigned_to = $1 AND r.completed_at IS NULL
+       AND ($2 OR r.snoozed_until IS NULL OR r.snoozed_until <= now())
+     ORDER BY r.due_at ASC`,
+    [req.user.sub, withSnoozed]
   );
   res.json(rows);
 });

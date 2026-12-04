@@ -1,141 +1,205 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../lib/api.js";
-import { COLORS, TYPE, SPACE } from "../constants/theme.js";
-import { PrimaryButton } from "../components/ui/Button.jsx";
-import Card from "../components/ui/Card.jsx";
+import { COLORS } from "../constants/theme.js";
 import ContactPicker from "../components/ContactPicker.jsx";
 import TemperatureButtons from "../components/TemperatureButtons.jsx";
 import ProductChips from "../components/ProductChips.jsx";
 import VoiceNoteRecorder from "../components/VoiceNoteRecorder.jsx";
+import { allItems, newId, onChange, queueCapture, queueReminder } from "../lib/outbox.js";
+import { useOnline } from "../lib/useOnline.js";
 
-// "Optional geotag" - requested only when the salesperson chooses to
-// attach one, never silently in the background, and a denial or an
-// unsupported browser just means the field submits without it.
-function useGeoTag() {
-  const [coords, setCoords] = useState(null);
-  const [status, setStatus] = useState("idle"); // idle | locating | attached | denied | unsupported
+const label = { font: "600 12px Inter, sans-serif", letterSpacing: ".05em", textTransform: "uppercase", color: COLORS.inkSoft };
 
-  function attach() {
-    if (!navigator.geolocation) { setStatus("unsupported"); return; }
-    setStatus("locating");
+// The location is taken when the salesperson opens the visit form, after
+// Android has asked them once; refused or unavailable just means no tag.
+function useLocation() {
+  const [geo, setGeo] = useState(null);
+  const [state, setState] = useState("finding");
+  useEffect(() => {
+    if (!navigator.geolocation) { setState("off"); return; }
     navigator.geolocation.getCurrentPosition(
-      (pos) => { setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }); setStatus("attached"); },
-      () => setStatus("denied"),
-      { timeout: 8000 }
+      (p) => { setGeo({ lat: p.coords.latitude, lng: p.coords.longitude }); setState("on"); },
+      () => setState("off"),
+      { timeout: 10000, maximumAge: 120000 }
     );
-  }
+  }, []);
+  return { geo, state };
+}
 
-  function clear() {
-    setCoords(null);
-    setStatus("idle");
-  }
-
-  return { coords, status, attach, clear };
+function fmtWhen(iso) {
+  const d = new Date(iso);
+  const day = d.toLocaleDateString("en-IN", { weekday: "short" });
+  return `${day} ${d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false })}`;
 }
 
 export default function CapturePage() {
+  const online = useOnline();
+  const loc = useLocation();
   const [contact, setContact] = useState(null);
   const [temperature, setTemperature] = useState(null);
   const [products, setProducts] = useState([]);
-  const [voiceBlob, setVoiceBlob] = useState(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [success, setSuccess] = useState("");
-  const [error, setError] = useState("");
-  const geo = useGeoTag();
+  const [voice, setVoice] = useState(null); // { blob, seconds, url }
+  const [tx, setTx] = useState(null); // { state, transcript, transcript_en, transcript_lang, followup, error }
+  const [showTamil, setShowTamil] = useState(false);
+  const [note, setNote] = useState("");
+  const [followupAdded, setFollowupAdded] = useState(false);
+  const [today, setToday] = useState([]);
+  const [message, setMessage] = useState("");
 
-  const canSubmit = contact && temperature && !submitting;
+  useEffect(() => {
+    const load = async () => {
+      const start = new Date(); start.setHours(0, 0, 0, 0);
+      setToday((await allItems()).filter((i) => i.kind === "capture" && Date.parse(i.created_at) >= start.getTime()).reverse());
+    };
+    load();
+    return onChange(load);
+  }, []);
 
-  async function handleSubmit() {
-    setSubmitting(true);
-    setError("");
-    setSuccess("");
+  async function onRecorded(blob, seconds) {
+    setVoice({ blob, seconds, url: URL.createObjectURL(blob) });
+    setFollowupAdded(false);
+    if (!navigator.onLine) {
+      setTx({ state: "later" });
+      return;
+    }
+    setTx({ state: "working" });
     try {
-      const formData = new FormData();
-      formData.append("contact_id", contact.id);
-      formData.append("temperature", temperature);
-      formData.append("products", JSON.stringify(products));
-      if (geo.coords) {
-        formData.append("geo_lat", geo.coords.lat);
-        formData.append("geo_lng", geo.coords.lng);
-      }
-      if (voiceBlob) formData.append("voice_note", voiceBlob, "voice-note.webm");
-
-      await api.submitFieldCapture(formData);
-      setSuccess(`Logged: ${contact.name} - ${temperature}`);
-      setContact(null);
-      setTemperature(null);
-      setProducts([]);
-      setVoiceBlob(null);
-      geo.clear();
+      const f = new FormData();
+      f.append("audio", blob, "voice-note.webm");
+      const r = await api.transcribe(f);
+      setTx({ state: "done", ...r });
+      setShowTamil(false);
+      setNote((r.transcript_en || r.transcript || "").trim());
     } catch (err) {
-      setError(err.message);
-    } finally {
-      setSubmitting(false);
+      setTx({ state: "failed", error: err.message });
     }
   }
 
-  return (
-    <div style={{ maxWidth: "480px", margin: "0 auto" }}>
-      <h1 style={{ ...TYPE.title, marginBottom: SPACE.lg }}>Field capture</h1>
-
-      <Card style={{ padding: SPACE.lg, marginBottom: SPACE.md }}>
-        <SectionLabel n={1} text="Who did you visit?" />
-        <ContactPicker selected={contact} onSelect={setContact} />
-      </Card>
-
-      <Card style={{ padding: SPACE.lg, marginBottom: SPACE.md }}>
-        <SectionLabel n={2} text="How did it go?" />
-        <TemperatureButtons value={temperature} onChange={setTemperature} />
-      </Card>
-
-      <Card style={{ padding: SPACE.lg, marginBottom: SPACE.md }}>
-        <SectionLabel n={3} text="What were they interested in?" />
-        <ProductChips selected={products} onChange={setProducts} />
-      </Card>
-
-      <Card style={{ padding: SPACE.lg, marginBottom: SPACE.md }}>
-        <div style={{ ...TYPE.label, color: COLORS.inkSoft, marginBottom: SPACE.sm }}>Optional</div>
-        <div style={{ display: "flex", flexDirection: "column", gap: SPACE.sm }}>
-          <VoiceNoteRecorder blob={voiceBlob} onChange={setVoiceBlob} />
-          <GeoTagControl geo={geo} />
-        </div>
-      </Card>
-
-      {error && <div style={{ ...TYPE.body, color: COLORS.correction, marginBottom: SPACE.sm }}>{error}</div>}
-      {success && <div style={{ ...TYPE.body, color: COLORS.ledgerGreen, marginBottom: SPACE.sm }}>{success}</div>}
-
-      <PrimaryButton onClick={handleSubmit} disabled={!canSubmit} style={{ width: "100%" }}>
-        {submitting ? "Saving..." : "Log this visit"}
-      </PrimaryButton>
-    </div>
-  );
-}
-
-function SectionLabel({ n, text }) {
-  return (
-    <div style={{ ...TYPE.label, color: COLORS.inkSoft, marginBottom: SPACE.sm }}>
-      {n}. {text}
-    </div>
-  );
-}
-
-function GeoTagControl({ geo }) {
-  if (geo.status === "attached") {
-    return (
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", ...TYPE.body, fontSize: "13px" }}>
-        <span>📍 Location attached</span>
-        <button onClick={geo.clear} style={{ background: "none", border: "none", color: COLORS.correction, cursor: "pointer", ...TYPE.body, fontSize: "12.5px" }}>Remove</button>
-      </div>
-    );
+  function clearVoice() {
+    if (voice?.url) URL.revokeObjectURL(voice.url);
+    setVoice(null); setTx(null); setNote(""); setFollowupAdded(false);
   }
-  if (geo.status === "unsupported") return null;
+
+  async function addFollowup() {
+    if (!tx?.followup || !contact) return;
+    await queueReminder({ contact_id: contact.id, due_at: tx.followup, note: `${contact.name}: ${(note || "").slice(0, 120)}` }, contact.name);
+    setFollowupAdded(true);
+  }
+
+  async function save() {
+    if (!contact || !temperature) return;
+    await queueCapture({
+      client_id: newId(),
+      contact_id: contact.id,
+      temperature,
+      products,
+      note: note.trim() || null,
+      geo: loc.geo,
+      voice: voice?.blob || null,
+      transcript: tx?.state === "done" ? tx.transcript : null,
+      transcript_en: tx?.state === "done" ? tx.transcript_en : null,
+      transcript_lang: tx?.state === "done" ? tx.transcript_lang : null,
+      captured_at: new Date().toISOString(),
+    }, contact.name);
+    setMessage(navigator.onLine ? `Saved: ${contact.name}` : `Saved on phone: ${contact.name}. It sends when signal returns.`);
+    setContact(null); setTemperature(null); setProducts([]); clearVoice();
+  }
+
+  const missing = !contact ? "Pick who you met" : !temperature ? "Tap Cold, Warm or Hot" : null;
+  const latest = today[0];
+
   return (
-    <button
-      onClick={geo.attach}
-      disabled={geo.status === "locating"}
-      style={{ ...TYPE.body, fontSize: "13px", background: "none", border: `1.5px solid ${COLORS.border}`, borderRadius: "8px", padding: "10px", cursor: "pointer" }}
-    >
-      {geo.status === "locating" ? "Getting location..." : geo.status === "denied" ? "Location denied - tap to retry" : "📍 Attach my location"}
-    </button>
+    <div style={{ maxWidth: "480px", margin: "0 auto", display: "flex", flexDirection: "column", gap: "10px", fontFamily: "Inter, sans-serif", color: COLORS.ink }}>
+      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <h1 style={{ margin: 0, font: "600 24px Fraunces, Georgia, serif" }}>Log a visit</h1>
+        <div role="status" style={{ display: "flex", alignItems: "center", gap: "6px", height: "32px", padding: "0 12px", borderRadius: "16px", background: online ? COLORS.cardBg : COLORS.ink, color: online ? COLORS.ledgerGreen : COLORS.textOnAccent, border: online ? `1px solid ${COLORS.border}` : "none", fontSize: "12px", fontWeight: 600 }}>
+          {online ? "Online" : "No signal · saving on phone"}
+        </div>
+      </header>
+
+      <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+        <div style={label}>Who did you meet?</div>
+        <ContactPicker selected={contact} onSelect={setContact} />
+      </section>
+
+      <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+        <div style={label}>How interested?</div>
+        <TemperatureButtons value={temperature} onChange={setTemperature} />
+      </section>
+
+      <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+        <div style={label}>Interested in</div>
+        <ProductChips selected={products} onChange={setProducts} />
+      </section>
+
+      {!voice ? (
+        <section style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "8px", alignItems: "start" }}>
+          <VoiceNoteRecorder onRecorded={onRecorded} />
+          <div style={{ height: "64px", borderRadius: "12px", border: `1.5px solid ${COLORS.border}`, background: COLORS.cardBg, display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", padding: "0 8px", font: "600 14px Inter, sans-serif", textAlign: "center" }}>
+            {loc.state === "on" ? "Location ✓" : loc.state === "finding" ? "Finding location…" : "No location (not allowed or no GPS)"}
+          </div>
+        </section>
+      ) : (
+        <section style={{ background: COLORS.cardBg, border: `1.5px solid ${COLORS.brass}`, borderRadius: "12px", padding: "10px 12px", display: "flex", flexDirection: "column", gap: "8px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <audio src={voice.url} controls style={{ height: "40px", flex: 1, minWidth: 0 }} aria-label="Play voice note" />
+            {tx?.state === "done" && tx.transcript !== tx.transcript_en && (
+              <button type="button" onClick={() => { const next = !showTamil; setShowTamil(next); setNote(next ? tx.transcript : tx.transcript_en); }}
+                style={{ height: "44px", padding: "0 10px", borderRadius: "10px", border: `1.5px solid ${COLORS.border}`, background: COLORS.parchment, font: showTamil ? "600 13px Inter, sans-serif" : "600 13px 'Noto Sans Tamil', sans-serif", cursor: "pointer" }}>
+                {showTamil ? "English" : "தமிழ்"}
+              </button>
+            )}
+            <button type="button" onClick={clearVoice} style={{ height: "44px", padding: "0 10px", borderRadius: "10px", border: `1.5px solid ${COLORS.border}`, background: COLORS.parchment, font: "600 13px Inter, sans-serif", cursor: "pointer" }}>Redo</button>
+          </div>
+          <div style={{ fontSize: "12px", color: tx?.state === "failed" ? COLORS.correction : COLORS.inkSoft }}>
+            {tx?.state === "working" && "Making the transcript…"}
+            {tx?.state === "done" && `Voice note · ${voice.seconds}s · transcript below — tap to add notes`}
+            {tx?.state === "later" && `Voice note · ${voice.seconds}s · no signal: the transcript is made after it sends. Type notes now if you like.`}
+            {tx?.state === "failed" && `${tx.error}`}
+          </div>
+          <label style={{ display: "flex", flexDirection: "column" }}>
+            <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>Notes about the customer</span>
+            <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Notes about the customer"
+              style={{ resize: "none", border: `1px solid ${COLORS.border}`, borderRadius: "8px", background: "#FFFDF8", padding: "8px 10px", font: `400 14px/1.45 ${showTamil ? "'Noto Sans Tamil', " : ""}Inter, sans-serif`, color: COLORS.ink }} />
+          </label>
+          {tx?.state === "done" && tx.followup && (
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", minHeight: "40px", padding: "0 4px 0 10px", borderRadius: "10px", background: "#E8F0EC" }}>
+              <span style={{ flex: 1, fontSize: "13px", fontWeight: 600, color: COLORS.ledgerGreenDeep }}>
+                {followupAdded ? `Follow-up set: ${fmtWhen(tx.followup)}` : `Found in note: follow-up ${fmtWhen(tx.followup)}`}
+              </span>
+              <button type="button" onClick={addFollowup} disabled={followupAdded || !contact}
+                style={{ height: "36px", padding: "0 12px", borderRadius: "8px", border: "none", background: followupAdded ? COLORS.inkSoft : COLORS.ledgerGreen, color: COLORS.textOnAccent, font: "600 13px Inter, sans-serif", cursor: "pointer" }}>
+                {followupAdded ? "✓ Added" : contact ? "Add" : "Pick contact first"}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      <button type="button" onClick={save} disabled={!!missing}
+        style={{ height: "56px", borderRadius: "14px", border: "none", background: missing ? COLORS.border : COLORS.ledgerGreen, color: missing ? COLORS.ink : COLORS.textOnAccent, font: "700 17px Inter, sans-serif", cursor: missing ? "not-allowed" : "pointer" }}>
+        {missing || "Save visit"}
+      </button>
+      {message && <div role="status" style={{ fontSize: "13px", color: COLORS.ledgerGreen, fontWeight: 600 }}>{message}</div>}
+
+      <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+          <div style={label}>Today · {today.length} visit{today.length === 1 ? "" : "s"}</div>
+          <div style={{ fontSize: "12px", color: COLORS.inkSoft }}>✓ on phone · ✓✓ sent</div>
+        </div>
+        {latest && (
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", height: "44px", padding: "0 12px", borderRadius: "10px", background: COLORS.cardBg, border: `1px solid ${COLORS.border}` }}>
+            <span style={{ font: "500 13px 'IBM Plex Mono', monospace", color: COLORS.inkSoft, width: "44px" }}>
+              {new Date(latest.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false })}
+            </span>
+            <span style={{ flex: 1, fontSize: "14px", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{latest.label}</span>
+            <span style={{ fontSize: "13px", fontWeight: 700, color: latest.status === "sent" ? COLORS.ledgerGreen : COLORS.inkSoft }}
+              aria-label={latest.status === "sent" ? "Sent to office" : "Saved on phone, sends when signal returns"}>
+              {latest.status === "sent" ? "✓✓" : "✓"}
+            </span>
+          </div>
+        )}
+      </section>
+    </div>
   );
 }

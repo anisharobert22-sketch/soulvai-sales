@@ -1,39 +1,29 @@
-import { COLORS, TYPE, SPACE, RADIUS, TEMPERATURE_COLORS } from "../constants/theme.js";
+import { COLORS, TEMPERATURE_STYLE } from "../constants/theme.js";
+import TempMark from "./TempMark.jsx";
 
-const OPTIONS = [
-  { value: "cold", label: "Cold" },
-  { value: "warm", label: "Warm" },
-  { value: "hot", label: "Hot" },
-];
-
-// Tap #1 of "three taps": one of exactly three buttons, no typing, no
-// scrolling through a dropdown - that's the whole point of a field
-// capture tool a salesperson uses standing in a shop doorway.
+// One of exactly three buttons, no typing: the salesperson is standing in
+// a shop doorway. Each shows a symbol and a word, not colour alone.
 export default function TemperatureButtons({ value, onChange }) {
   return (
-    <div style={{ display: "flex", gap: SPACE.sm }}>
-      {OPTIONS.map((opt) => {
-        const active = value === opt.value;
-        const color = TEMPERATURE_COLORS[opt.value];
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px" }} role="group" aria-label="How interested">
+      {["cold", "warm", "hot"].map((k) => {
+        const t = TEMPERATURE_STYLE[k];
+        const on = value === k;
         return (
           <button
-            key={opt.value}
-            onClick={() => onChange(opt.value)}
+            key={k}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(k)}
             style={{
-              flex: 1,
-              minHeight: "56px",
-              borderRadius: RADIUS,
-              border: `2px solid ${color}`,
-              background: active ? color : "transparent",
-              color: active ? COLORS.textOnAccent : color,
-              ...TYPE.title,
-              fontSize: "16px",
-              fontFamily: TYPE.body.fontFamily,
-              fontWeight: 700,
-              cursor: "pointer",
+              height: "64px", borderRadius: "12px", cursor: "pointer",
+              border: on ? `2px solid ${COLORS.ink}` : `1.5px solid ${COLORS.border}`,
+              background: on ? t.onBg : COLORS.cardBg, color: on ? t.onFg : t.fg,
+              display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px",
+              font: "700 15px Inter, sans-serif",
             }}
           >
-            {opt.label}
+            <TempMark kind={k} size={18} />{t.label}
           </button>
         );
       })}

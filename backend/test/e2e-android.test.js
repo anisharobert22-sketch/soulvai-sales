@@ -81,6 +81,17 @@ test("offline resends create one contact, one visit, one card, one follow-up", a
   assert.equal(r1.json.assigned_to, user.id);
 });
 
+test("a repeat visit updates the shop's open lead, no duplicate card", async () => {
+  const { token } = await login("9000000001");
+  const c = await call("/contacts", { method: "POST", token, body: { name: "Repeat Shop" } });
+  for (const t of ["cold", "hot"]) {
+    const f = new FormData(); f.append("contact_id", c.json.id); f.append("temperature", t);
+    assert.equal((await call("/field-captures", { method: "POST", token, form: f })).status, 201);
+  }
+  const cards = await pool.query("SELECT temperature FROM pipeline_cards WHERE contact_id = $1", [c.json.id]);
+  assert.equal(cards.rows.length, 1); assert.equal(cards.rows[0].temperature, "hot");
+});
+
 test("website-style saves without client_id still work as before", async () => {
   const { token } = await login("9000000001");
   const c = await call("/contacts", { method: "POST", token, body: { name: "Walk-in" } });

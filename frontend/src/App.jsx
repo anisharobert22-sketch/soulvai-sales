@@ -8,6 +8,9 @@ import CapturePage from "./pages/CapturePage.jsx";
 import BoardPage from "./pages/BoardPage.jsx";
 import InboxPage from "./pages/InboxPage.jsx";
 import TeamPage from "./pages/TeamPage.jsx";
+import MePage from "./pages/MePage.jsx";
+import { startAutoSync, refreshContactCache } from "./lib/outbox.js";
+import { askNotificationPermission, scheduleFollowUps } from "./lib/native.js";
 
 function RequireAuth({ children }) {
   const { session } = useAuth();
@@ -19,6 +22,19 @@ function RequireAuth({ children }) {
     return () => { if (!session) disconnectSocket(); };
   }, [session]);
 
+  // Phone-side work for a signed-in salesperson: send anything saved
+  // offline, keep the contact book on the phone for offline search, and
+  // plan the follow-up rings.
+  useEffect(() => {
+    if (!session) return;
+    const stop = startAutoSync();
+    refreshContactCache();
+    askNotificationPermission().then(() => scheduleFollowUps());
+    const onVisible = () => document.visibilityState === "visible" && scheduleFollowUps();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { stop(); document.removeEventListener("visibilitychange", onVisible); };
+  }, [session]);
+
   if (!session) return <Navigate to="/login" replace />;
   return <Layout>{children}</Layout>;
 }
@@ -26,13 +42,14 @@ function RequireAuth({ children }) {
 export default function App() {
   return (
     <AuthProvider>
-      <BrowserRouter basename="/sales">
+      <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "") || "/"}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/capture" element={<RequireAuth><CapturePage /></RequireAuth>} />
           <Route path="/board" element={<RequireAuth><BoardPage /></RequireAuth>} />
           <Route path="/inbox" element={<RequireAuth><InboxPage /></RequireAuth>} />
           <Route path="/team" element={<RequireAuth><TeamPage /></RequireAuth>} />
+          <Route path="/me" element={<RequireAuth><MePage /></RequireAuth>} />
           <Route path="*" element={<Navigate to="/capture" replace />} />
         </Routes>
       </BrowserRouter>

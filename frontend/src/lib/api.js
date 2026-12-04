@@ -38,7 +38,7 @@ export const api = {
   setAvailable: (available) => request("/auth/users/me/available", { method: "PATCH", body: { available } }),
   updateOrgProductList: (product_list) => request("/auth/organization", { method: "PATCH", body: { product_list } }),
 
-  searchContacts: (q) => request(`/contacts${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  searchContacts: (q, limit) => request(`/contacts?${new URLSearchParams({ ...(q ? { q } : {}), ...(limit ? { limit } : {}) })}`),
   createContact: (payload) => request("/contacts", { method: "POST", body: payload }),
 
   getBoard: () => request("/pipeline/board"),
@@ -54,8 +54,9 @@ export const api = {
   getUnreadCount: () => request("/inbox/unread-count"),
   markInboxRead: () => request("/inbox/mark-read", { method: "POST" }),
 
-  getMyReminders: () => request("/reminders/mine"),
+  getMyReminders: (includeSnoozed = false) => request(`/reminders/mine${includeSnoozed ? "?include_snoozed=1" : ""}`),
   createReminder: (payload) => request("/reminders", { method: "POST", body: payload }),
   snoozeReminder: (id, snoozed_until) => request(`/reminders/${id}/snooze`, { method: "PATCH", body: { snoozed_until } }),
   completeReminder: (id) => request(`/reminders/${id}/complete`, { method: "PATCH" }),
+  transcribe: (formData) => request("/voice/transcribe", { method: "POST", body: formData, isMultipart: true }),
 };

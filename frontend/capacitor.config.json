@@ -1,0 +1,19 @@
+{
+  "appId": "ai.soulvai.sales",
+  "appName": "SoulvAI Sales",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_followup",
+      "iconColor": "#1F5D46"
+    }
+  }
+}

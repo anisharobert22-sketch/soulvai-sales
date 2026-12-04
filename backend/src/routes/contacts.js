@@ -16,7 +16,10 @@ router.get("/", async (req, res) => {
     params.push(`%${search}%`);
     sql += ` AND (name ILIKE $2 OR phone ILIKE $2)`;
   }
-  sql += " ORDER BY name LIMIT 50";
+  // The Android app keeps the whole contact book on the phone for offline
+  // search, so it asks for more than the website's 50.
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 2000);
+  sql += ` ORDER BY name LIMIT ${limit}`;
   const { rows } = await query(sql, params);
   res.json(rows);
 });

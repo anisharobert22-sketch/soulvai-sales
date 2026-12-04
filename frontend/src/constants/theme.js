@@ -62,6 +62,15 @@ export const LEDGER_VARS = {
   "--color-textOnAccent": "#FAF6EC",
 };
 
+// Hot / Warm / Cold always show a symbol and a word as well as a colour,
+// so they are told apart without colour vision; the text colours pass
+// WCAG AA (4.5:1) on the card background.
+export const TEMPERATURE_STYLE = {
+  cold: { mark: "○", label: "Cold", fg: "#3E6289", bg: "#E9EEF4", onFg: "#FAF6EC", onBg: "#3E6289" },
+  warm: { mark: "◐", label: "Warm", fg: "#7F5410", bg: "#F6EAD3", onFg: "#FAF6EC", onBg: "#7F5410" },
+  hot: { mark: "●", label: "Hot", fg: "#A13A2F", bg: "#F6E1DE", onFg: "#FAF6EC", onBg: "#A13A2F" },
+};
+
 export const TEMPERATURE_COLORS = {
   cold: "#5B7FA6",
   warm: COLORS.amber,
