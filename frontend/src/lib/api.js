@@ -58,5 +58,6 @@ export const api = {
   createReminder: (payload) => request("/reminders", { method: "POST", body: payload }),
   snoozeReminder: (id, snoozed_until) => request(`/reminders/${id}/snooze`, { method: "PATCH", body: { snoozed_until } }),
   completeReminder: (id) => request(`/reminders/${id}/complete`, { method: "PATCH" }),
+  getOwnerReport: (from, to) => request(`/reports/owner?${new URLSearchParams({ from, to })}`),
   transcribe: (formData) => request("/voice/transcribe", { method: "POST", body: formData, isMultipart: true }),
 };

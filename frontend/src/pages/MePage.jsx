@@ -62,6 +62,9 @@ export default function MePage() {
         </button>
       )}
       {user?.role === "admin" && (
+        <button type="button" onClick={() => navigate("/owner")} style={{ ...btn, border: "none", background: COLORS.ink, color: COLORS.textOnAccent }}>Owner view · live map and reports</button>
+      )}
+      {user?.role === "admin" && (
         <button type="button" onClick={() => navigate("/team")} style={{ ...btn, border: `1.5px solid ${COLORS.border}`, background: COLORS.cardBg, color: COLORS.ink }}>Team and products</button>
       )}
 
