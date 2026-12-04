@@ -1,0 +1,54 @@
+# SoulvAI Sales for Android on Google Cloud Build (Dec 2026). Same recipe as the
+# Accura App's cloudbuild-android.yaml: build the website for the app's own root,
+# wrap it with Capacitor, sign it with SoulvAI's key, check the signature, and send
+# it to the Firebase testers.
+#
+# Run from the repo root (Cloud Shell), project prod, as the sales-build account:
+#   gcloud builds submit --config cloudbuild-android.yaml --region asia-south1 \
+#     --service-account projects/cs-project-uet785ew/serviceAccounts/sales-build@cs-project-uet785ew.iam.gserviceaccount.com .
+# sales-build needs: read on the four android-key secrets (nonprod project), and
+# token-creator on the Firebase distribution account. It never sees the key outside
+# this build, and pull requests do not run this file.
+
+steps:
+  - id: web
+    name: node:22-bookworm
+    script: bash ci/android/web.sh
+    env: ["API_BASE=${_API_BASE}"]
+
+  - id: apk
+    name: eclipse-temurin:21-jdk
+    script: bash ci/android/apk.sh
+    env: ["EXPECTED_CERT_SHA256=${_EXPECTED_CERT_SHA256}"]
+    secretEnv: [ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD]
+
+  - id: distribute
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    script: bash ci/android/distribute.sh
+    env: ["DISTRIBUTE=${_DISTRIBUTE}", "FIREBASE_APP=${_FIREBASE_APP}", "TESTERS=${_TESTERS}", "DIST_ACCOUNT=${_DIST_ACCOUNT}"]
+
+substitutions:
+  _API_BASE: "https://sales-api-744970824392.asia-south1.run.app"
+  _DISTRIBUTE: "true"
+  # SoulvAI's signing certificate, the same as the Accura App's (pinned 13 Nov 2026).
+  _EXPECTED_CERT_SHA256: "3c42a74d2d4c50cd7cc8600bf981add016942bce942c4b40e17d562582d18afe"
+  # Firebase Android app id for ai.soulvai.sales (projects/744970824392/apps/1:...:android:...).
+  _FIREBASE_APP: ""
+  _TESTERS: '["viswa.sastra@gmail.com","anisharobert22@gmail.com"]'
+  _DIST_ACCOUNT: "accura-app-distribution@cs-project-uet785ew.iam.gserviceaccount.com"
+
+availableSecrets:
+  secretManager:
+    - versionName: projects/cs-project-pynpebhm/secrets/android-keystore-b64/versions/latest
+      env: ANDROID_KEYSTORE_B64
+    - versionName: projects/cs-project-pynpebhm/secrets/android-keystore-password/versions/latest
+      env: ANDROID_KEYSTORE_PASSWORD
+    - versionName: projects/cs-project-pynpebhm/secrets/android-key-alias/versions/latest
+      env: ANDROID_KEY_ALIAS
+    - versionName: projects/cs-project-pynpebhm/secrets/android-key-password/versions/latest
+      env: ANDROID_KEY_PASSWORD
+
+timeout: 1800s
+options:
+  logging: CLOUD_LOGGING_ONLY
+  automapSubstitutions: true

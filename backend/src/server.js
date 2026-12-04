@@ -15,9 +15,18 @@ const pipelineRoutes = require("./routes/pipeline");
 const fieldCapturesRoutes = require("./routes/fieldCaptures");
 const inboxRoutes = require("./routes/inbox");
 const remindersRoutes = require("./routes/reminders");
+const voiceRoutes = require("./routes/voice");
 
 const app = express();
-app.use(cors());
+// Only SoulvAI's own front ends may call this API from a browser: the
+// website, and the Android app (Capacitor serves it from https://localhost).
+// Override with ALLOWED_ORIGINS (comma-separated) for local development.
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ||
+  "https://app.soulvai.ai,https://localhost,capacitor://localhost").split(",").map((s) => s.trim()).filter(Boolean);
+const corsOptions = {
+  origin: (origin, cb) => cb(null, !origin || ALLOWED_ORIGINS.includes(origin)),
+};
+app.use(cors(corsOptions));
 app.use(express.json());
 app.use("/uploads", express.static(path.join(__dirname, "..", "uploads")));
 
@@ -29,6 +38,7 @@ app.use("/pipeline", pipelineRoutes);
 app.use("/field-captures", fieldCapturesRoutes);
 app.use("/inbox", inboxRoutes);
 app.use("/reminders", remindersRoutes);
+app.use("/voice", voiceRoutes);
 
 // Centralized so a route's thrown error becomes a clean 500 instead of an
 // unhandled-rejection crash - a stray null contact_id etc. shouldn't take
@@ -39,7 +49,7 @@ app.use((err, req, res, next) => {
 });
 
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: "*" } });
+const io = new Server(server, { cors: corsOptions });
 
 // One instance, no Redis adapter - per the plan, Redis only gets added
 // the day a second Node instance actually exists.

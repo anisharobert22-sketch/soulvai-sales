@@ -116,33 +116,24 @@ function DesktopBoard({ board, onMoveStage, onCopyFeedback }) {
 // Drag-and-drop doesn't work reliably on touch without a dedicated
 // library, so phone/tablet get the same stage change through a select
 // on each card instead - same capability, different input method.
+const SHORT_LABELS = { new_lead: "New", contacted: "Contacted", demo_scheduled: "Demo", proposal_sent: "Proposal", negotiation: "Negotiate", closed_won: "Won", closed_lost: "Lost" };
+
 function MobileBoard({ board, onMoveStage, onCopyFeedback }) {
   const [activeStage, setActiveStage] = useState(STAGES[0]);
   const column = board.board[activeStage];
 
   return (
     <div>
-      <div style={{ display: "flex", gap: SPACE.xs, overflowX: "auto", marginBottom: SPACE.md, paddingBottom: SPACE.xs }}>
-        {STAGES.map((stage) => (
-          <button
-            key={stage}
-            onClick={() => setActiveStage(stage)}
-            style={{
-              flexShrink: 0,
-              ...TYPE.body,
-              fontSize: "12.5px",
-              fontWeight: 600,
-              padding: "8px 12px",
-              borderRadius: "999px",
-              border: `1.5px solid ${activeStage === stage ? COLORS.ledgerGreen : COLORS.border}`,
-              background: activeStage === stage ? COLORS.ledgerGreen : "transparent",
-              color: activeStage === stage ? COLORS.textOnAccent : COLORS.ink,
-              cursor: "pointer",
-            }}
-          >
-            {STAGE_LABELS[stage]} ({board.board[stage].count})
-          </button>
-        ))}
+      <div role="tablist" aria-label="Stages" style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "6px", marginBottom: SPACE.md }}>
+        {STAGES.map((stage) => {
+          const on = activeStage === stage;
+          return (
+            <button key={stage} role="tab" aria-selected={on} onClick={() => setActiveStage(stage)}
+              style={{ minHeight: "48px", borderRadius: "10px", border: `1.5px solid ${on ? COLORS.ink : COLORS.border}`, background: on ? COLORS.ink : COLORS.cardBg, color: on ? COLORS.textOnAccent : COLORS.ink, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", font: "600 11px/1.2 Inter, sans-serif", padding: "2px", cursor: "pointer" }}>
+              <span style={{ font: "600 15px 'IBM Plex Mono', monospace" }}>{board.board[stage].count}</span>{SHORT_LABELS[stage]}
+            </button>
+          );
+        })}
       </div>
       {column.value > 0 && <div style={{ ...TYPE.data, fontSize: "13px", marginBottom: SPACE.sm }}>Column total: ₹{column.value.toLocaleString("en-IN")}</div>}
       {column.cards.map((card) => (

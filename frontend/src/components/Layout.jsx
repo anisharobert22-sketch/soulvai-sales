@@ -6,15 +6,32 @@ import { api } from "../lib/api.js";
 import { useEffect, useState } from "react";
 import { disconnectSocket, getSocket } from "../lib/socket.js";
 
+const Icon = ({ d, children }) => (
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {d ? <path d={d} /> : children}
+  </svg>
+);
+const ICONS = {
+  capture: <Icon d="M12 5v14M5 12h14" />,
+  board: <Icon><rect x="3" y="4" width="5" height="16" rx="1" /><rect x="10" y="4" width="5" height="11" rx="1" /><rect x="17" y="4" width="4" height="7" rx="1" /></Icon>,
+  inbox: <Icon d="M4 13h4l2 3h4l2-3h4M4 13l2-8h12l2 8v6H4z" />,
+  team: <Icon><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c1-3.5 3.5-5.5 6.5-5.5s5.5 2 6.5 5.5M16 4.5a3.5 3.5 0 010 7M18 14.5c2 .8 3.2 2.6 3.7 5.5" /></Icon>,
+  me: <Icon><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></Icon>,
+};
+
 const NAV_ITEMS = [
-  { to: "/capture", label: "Capture", icon: "📸" },
-  { to: "/board", label: "Board", icon: "🗂" },
-  { to: "/inbox", label: "Inbox", icon: "📥" },
+  { to: "/capture", label: "Log visit", icon: ICONS.capture },
+  { to: "/board", label: "Pipeline", icon: ICONS.board },
+  { to: "/inbox", label: "Inbox", icon: ICONS.inbox },
 ];
 
 const ADMIN_NAV_ITEMS = [
-  { to: "/team", label: "Team", icon: "👥" },
+  { to: "/team", label: "Team", icon: ICONS.team },
 ];
+
+// On a phone the fourth tab is "Me": name, sync state, availability,
+// Team (admins) and Log out - the things the desktop sidebar footer holds.
+const PHONE_NAV_ITEMS = [...NAV_ITEMS, { to: "/me", label: "Me", icon: ICONS.me }];
 
 export default function Layout({ children }) {
   const { user, organization, logout, updateAvailable } = useAuth();
@@ -78,13 +95,13 @@ export default function Layout({ children }) {
 
       {isPhone && (
         <div style={{ position: "fixed", bottom: 0, left: 0, right: 0, display: "flex", background: COLORS.cardBg, borderTop: `1.5px solid ${COLORS.border}` }}>
-          {NAV_ITEMS.map((item) => (
+          {PHONE_NAV_ITEMS.map((item) => (
             <NavLink key={item.to} to={item.to} style={({ isActive }) => bottomNavStyle(isActive)}>
-              <div style={{ fontSize: "20px", position: "relative" }}>
+              <div style={{ position: "relative", height: "24px" }}>
                 {item.icon}
                 {item.to === "/inbox" && unread > 0 && <Badge count={unread} corner />}
               </div>
-              <div style={{ ...TYPE.label, fontSize: "10px", textTransform: "none", fontWeight: 500 }}>{item.label}</div>
+              <div style={{ font: "600 12px Inter, sans-serif" }}>{item.label}</div>
             </NavLink>
           ))}
         </div>
@@ -158,8 +175,10 @@ function bottomNavStyle(isActive) {
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
-    gap: "2px",
-    padding: "8px 0",
+    justifyContent: "center",
+    gap: "4px",
+    minHeight: "64px",
+    paddingBottom: "env(safe-area-inset-bottom)",
     textDecoration: "none",
     color: isActive ? COLORS.ledgerGreen : COLORS.inkSoft,
   };

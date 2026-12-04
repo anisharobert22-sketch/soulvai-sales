@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SoulvAI Sales</string>
+    <string name="title_activity_main">SoulvAI Sales</string>
+    <string name="package_name">ai.soulvai.sales</string>
+    <string name="custom_url_scheme">ai.soulvai.sales</string>
+</resources>

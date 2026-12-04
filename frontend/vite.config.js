@@ -7,6 +7,7 @@ import { defineConfig } from 'vite'
 // browser will request them from app.soulvai.ai/assets/... instead of
 // .../sales/assets/... and 404. See App.jsx's matching Router basename.
 export default defineConfig({
-  base: '/sales/',
+  // The Android app is served from its own root, so its build sets VITE_BASE=/.
+  base: process.env.VITE_BASE || '/sales/',
   plugins: [react()],
 })
