@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.js";
 import { COLORS, STAGE_LABELS, TEMPERATURE_STYLE } from "../constants/theme.js";
 import TempMark from "./TempMark.jsx";
+import { PhotoStrip, dmLine } from "./VisitExtras.jsx";
 
 // What opens when a number is tapped: the list of records behind it, and
 // from any record the full visit plus the shop's whole history.
@@ -31,7 +32,8 @@ function locationLine(v) {
 function rowView(type, r) {
   if (type === "visits") return {
     when: dayHm(r.captured_at), shop: r.contact_name, who: r.user_name,
-    extra: [tempLabel(r.temperature), r.first_visit ? "first visit" : null, r.location === "far" ? `! ${r.far_km} km from earlier visits` : null, r.location === "none" ? "no location" : null].filter(Boolean).join(" · "),
+    extra: [tempLabel(r.temperature), r.first_visit ? "first visit" : null, r.dm_met === false ? `! decision maker not met${r.dm_name || r.dm_role ? ` (${[r.dm_name, r.dm_role].filter(Boolean).join(", ")})` : ""}` : null,
+      r.photos?.length ? `${r.photos.length} photo${r.photos.length > 1 ? "s" : ""}` : null, r.location === "far" ? `! ${r.far_km} km from earlier visits` : null, r.location === "none" ? "no location" : null].filter(Boolean).join(" · "),
   };
   if (type === "followups") return {
     when: dayHm(r.completed_at || r.snoozed_until || r.due_at), shop: r.contact_name || "No shop linked", who: r.user_name,
@@ -73,11 +75,13 @@ export default function DetailPanel({ request, range, isPhone, onClose }) {
 
   function download() {
     const head = list.type === "visits"
-      ? ["When", "Shop", "Phone", "Salesperson", "Interest", "Products", "Notes", "Transcript (English)", "Latitude", "Longitude", "Location check"]
+      ? ["When", "Shop", "Contact person", "Phone", "Email", "Salesperson", "Decision maker met", "Decision maker", "Meet them at", "Photos", "Interest", "Products", "Notes", "Transcript (English)", "Latitude", "Longitude", "Location check"]
       : list.type === "followups" ? ["Due", "Done", "Shop", "Phone", "Salesperson", "Note"]
       : ["Shop", "Phone", "Salesperson", "Stage", "Interest", "Value", "Days idle", "Last change", "Lost reason"];
     const body = list.rows.map((r) => list.type === "visits"
-      ? [dayHm(r.captured_at), r.contact_name, r.contact_phone, r.user_name, tempLabel(r.temperature), (r.products || []).join("; "), r.note, r.transcript_en || r.transcript, r.geo_lat, r.geo_lng, locationLine(r)?.text]
+      ? [dayHm(r.captured_at), r.contact_name, r.contact_person, r.contact_phone, r.contact_email, r.user_name,
+        r.dm_met === true ? "Yes" : r.dm_met === false ? "No" : "", [r.dm_name, r.dm_role, r.dm_phone].filter(Boolean).join(", "), r.dm_meet_at ? dayHm(r.dm_meet_at) : "",
+        (r.photos || []).map((ph) => `${api.API_BASE}${ph.url}`).join(" "), tempLabel(r.temperature), (r.products || []).join("; "), r.note, r.transcript_en || r.transcript, r.geo_lat, r.geo_lng, locationLine(r)?.text]
       : list.type === "followups" ? [dayHm(r.due_at), r.completed_at ? dayHm(r.completed_at) : "", r.contact_name, r.contact_phone, r.user_name, r.note]
       : [r.contact_name, r.contact_phone, r.user_name, STAGE_LABELS[r.stage], tempLabel(r.temperature), r.value, r.idle_days, dayHm(r.updated_at), r.objection_reason]);
     downloadCsv(`soulvai-sales-${request.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`, [head, ...body]);
@@ -163,11 +167,21 @@ export default function DetailPanel({ request, range, isPhone, onClose }) {
                     </span>
                   )}
                 </div>
+                {(visit.contact_person || visit.contact_email) && (
+                  <div style={{ fontSize: "13px" }}><b>Contact:</b> {[visit.contact_person, visit.contact_email].filter(Boolean).join(" · ")}</div>
+                )}
+                {dmLine(visit) && (
+                  <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "10px 12px", borderRadius: "10px", background: dmLine(visit).tone === "warn" ? "#F6EAD3" : "#E8F0EC", border: `1px solid ${dmLine(visit).tone === "warn" ? "#E2CDA4" : "#C9DDD2"}`, fontSize: "14px", lineHeight: 1.4 }}>
+                    {dmLine(visit).tone === "warn" && <span aria-hidden="true" style={{ flex: "none", width: "28px", height: "28px", borderRadius: "14px", background: "#7F5410", color: COLORS.textOnAccent, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700 }}>!</span>}
+                    <span style={{ fontWeight: 600 }}>{dmLine(visit).text}</span>
+                  </div>
+                )}
                 <div style={{ fontSize: "13px" }}><b>Interested in:</b> {visit.products?.length ? visit.products.join(", ") : "nothing picked"}</div>
                 {visit.voice_note_url && <audio controls src={`${api.API_BASE}${visit.voice_note_url}`} aria-label="Voice note" style={{ width: "100%", height: "40px" }} />}
                 <p style={{ margin: 0, fontSize: "14px", lineHeight: 1.5, background: "#FFFDF8", border: `1px solid ${COLORS.border}`, borderRadius: "8px", padding: "10px 12px", whiteSpace: "pre-wrap" }}>
                   {visit.note || visit.transcript_en || visit.transcript || (visit.voice_note_url ? "Voice note without a transcript." : "No notes on this visit.")}
                 </p>
+                <PhotoStrip photos={visit.photos} />
                 {locationLine(visit) && <div style={{ fontSize: "13px", fontWeight: 600, color: locationLine(visit).color }}>{locationLine(visit).text}</div>}
               </>
             )}
@@ -196,7 +210,7 @@ export default function DetailPanel({ request, range, isPhone, onClose }) {
             {history?.visits?.map((h) => (
               <div key={h.id} style={{ display: "grid", gridTemplateColumns: "112px 1fr", gap: "10px", padding: "8px 0", borderBottom: `1px solid ${COLORS.border}`, fontSize: "13px", lineHeight: 1.4, background: visit && h.id === visit.id ? "#E8F0EC" : "transparent" }}>
                 <span style={{ font: `500 12px ${mono}`, color: COLORS.inkSoft }}>{dayHm(h.captured_at)}</span>
-                <span><b>{h.user_name}</b> · {tempLabel(h.temperature)}{h.note || h.transcript_en ? ` · ${(h.note || h.transcript_en).slice(0, 160)}` : ""}</span>
+                <span><b>{h.user_name}</b> · {tempLabel(h.temperature)}{h.dm_met === false ? " · ! decision maker not met" : ""}{h.photos?.length ? ` · ${h.photos.length} photo${h.photos.length > 1 ? "s" : ""}` : ""}{h.note || h.transcript_en ? ` · ${(h.note || h.transcript_en).slice(0, 160)}` : ""}</span>
               </div>
             ))}
             {history?.leads?.length > 0 && (

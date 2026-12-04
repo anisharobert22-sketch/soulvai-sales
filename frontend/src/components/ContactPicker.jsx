@@ -12,7 +12,6 @@ export default function ContactPicker({ selected, onSelect }) {
   const [results, setResults] = useState([]);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
   const timer = useRef(null);
 
   useEffect(() => {
@@ -33,9 +32,9 @@ export default function ContactPicker({ selected, onSelect }) {
   async function create() {
     if (!name.trim()) return;
     const client_id = newId();
-    await queueContact({ client_id, name: name.trim(), phone: phone.trim() || undefined });
-    onSelect({ id: "local:" + client_id, name: name.trim(), phone: phone.trim(), pending: true });
-    setAdding(false); setName(""); setPhone(""); setQuery("");
+    await queueContact({ client_id, name: name.trim() });
+    onSelect({ id: "local:" + client_id, name: name.trim(), phone: "", pending: true });
+    setAdding(false); setName(""); setQuery("");
   }
 
   const field = { height: "52px", border: `1.5px solid ${COLORS.border}`, borderRadius: "12px", background: COLORS.cardBg, padding: "0 12px", font: "500 16px Inter, sans-serif", color: COLORS.ink, width: "100%", boxSizing: "border-box" };
@@ -46,7 +45,7 @@ export default function ContactPicker({ selected, onSelect }) {
       <div style={{ display: "flex", alignItems: "center", gap: "10px", minHeight: "52px", border: `1.5px solid ${COLORS.ledgerGreen}`, borderRadius: "12px", background: COLORS.cardBg, padding: "0 4px 0 12px" }}>
         <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
           <span style={{ fontSize: "15px", fontWeight: 600 }}>{selected.name}</span>
-          <span style={{ fontSize: "12px", color: COLORS.inkSoft }}>{[selected.phone, selected.pending ? "new · sends with the visit" : null].filter(Boolean).join(" · ") || "No phone number"}</span>
+          {selected.pending && <span style={{ fontSize: "12px", color: COLORS.inkSoft }}>New · sends with the visit</span>}
         </div>
         <button type="button" onClick={() => onSelect(null)} style={smallBtn}>Change</button>
       </div>
@@ -56,12 +55,10 @@ export default function ContactPicker({ selected, onSelect }) {
   if (adding) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-        <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "13px", fontWeight: 600 }}>Shop or person name
+        <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "13px", fontWeight: 600 }}>Shop or company name
           <input value={name} onChange={(e) => setName(e.target.value)} autoFocus style={field} />
         </label>
-        <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "13px", fontWeight: 600 }}>Mobile number (optional)
-          <input type="tel" inputMode="numeric" value={phone} onChange={(e) => setPhone(e.target.value)} style={field} />
-        </label>
+        <div style={{ fontSize: "12px", color: COLORS.inkSoft }}>Mobile number and email go just below, after you add the shop.</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: "8px" }}>
           <button type="button" onClick={() => setAdding(false)} style={{ height: "48px", borderRadius: "10px", border: `1.5px solid ${COLORS.border}`, background: COLORS.parchment, font: "600 14px Inter, sans-serif", cursor: "pointer" }}>Cancel</button>
           <button type="button" onClick={create} disabled={!name.trim()} style={{ height: "48px", borderRadius: "10px", border: "none", background: name.trim() ? COLORS.ledgerGreen : COLORS.border, color: name.trim() ? COLORS.textOnAccent : COLORS.ink, font: "600 14px Inter, sans-serif", cursor: "pointer" }}>
@@ -84,7 +81,7 @@ export default function ContactPicker({ selected, onSelect }) {
             <button key={c.id} type="button" onClick={() => onSelect(c)}
               style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "center", width: "100%", minHeight: "44px", padding: "4px 12px", background: COLORS.cardBg, border: "none", borderBottom: `1px solid ${COLORS.border}`, cursor: "pointer", textAlign: "left" }}>
               <span style={{ font: "600 15px Inter, sans-serif", color: COLORS.ink }}>{c.name}</span>
-              {(c.phone || c.pending) && <span style={{ font: "400 12px Inter, sans-serif", color: COLORS.inkSoft }}>{[c.phone, c.pending ? "new, not sent yet" : null].filter(Boolean).join(" · ")}</span>}
+              {(c.phone || c.contact_person || c.pending) && <span style={{ font: "400 12px Inter, sans-serif", color: COLORS.inkSoft }}>{[c.contact_person, c.phone, c.pending ? "new, not sent yet" : null].filter(Boolean).join(" · ")}</span>}
             </button>
           ))}
         </div>

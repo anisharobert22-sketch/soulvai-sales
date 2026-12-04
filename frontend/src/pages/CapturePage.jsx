@@ -9,6 +9,11 @@ import { allItems, newId, onChange, queueCapture } from "../lib/outbox.js";
 import { addMeeting, fmtMeeting, undoMeeting } from "../lib/meetings.js";
 import { isNative } from "../lib/native.js";
 import { useOnline } from "../lib/useOnline.js";
+import { ContactDetails, DecisionMaker, PhotoGroups, dmMeetAt, dmPhoneBad } from "../components/VisitExtras.jsx";
+import { isEmail, isMobile, normalizeMobile } from "../lib/photos.js";
+
+const NO_DM = { met: null, name: "", role: null, phone: "", when: null, pickAt: "" };
+const NO_PHOTOS = { board: [], software: [] };
 
 const label = { font: "600 12px Inter, sans-serif", letterSpacing: ".05em", textTransform: "uppercase", color: COLORS.inkSoft };
 
@@ -66,6 +71,33 @@ export default function CapturePage() {
   const adding = useRef(false);
   const [today, setToday] = useState([]);
   const [message, setMessage] = useState("");
+  const [details, setDetails] = useState({ person: "", mobile: "", email: "" });
+  const [dm, setDm] = useState(NO_DM);
+  const [dmMeeting, setDmMeeting] = useState(null); // { handle, calendar, when }
+  const [photos, setPhotos] = useState(NO_PHOTOS);
+
+  // Picking a shop fills in the details we already have for it.
+  function pickContact(c) {
+    setContact(c);
+    setDetails({ person: c?.contact_person || "", mobile: normalizeMobile(c?.phone || ""), email: c?.email || "" });
+  }
+
+  // A decision-maker follow-up is for one time and one person: changing
+  // either after it was added takes it back so the old one never rings.
+  const dmWhen = dmMeetAt(dm);
+  useEffect(() => {
+    if (dmMeeting && (dmMeeting.when !== dmWhen || dm.met !== false)) { undoMeeting(dmMeeting.handle); setDmMeeting(null); }
+  }, [dmWhen, dm.met, dmMeeting]);
+  async function addDmFollowup() {
+    if (!dmWhen || !contact || adding.current) return;
+    adding.current = true;
+    try {
+      const who = dm.name.trim() || dm.role || "the decision maker";
+      const title = `Meet ${who}${dm.name.trim() && dm.role ? ` (${dm.role})` : ""} at ${contact.name}`;
+      const r = await addMeeting({ contact: { ...contact, phone: dm.phone || details.mobile }, whenIso: dmWhen, title, note: "Decision maker was not available on the visit", geo: loc.geo });
+      setDmMeeting({ ...r, when: dmWhen });
+    } finally { adding.current = false; }
+  }
 
   useEffect(() => {
     const load = async () => {
@@ -133,7 +165,7 @@ export default function CapturePage() {
   }, [tx, contact, meeting, meetingUndone]);
 
   async function save() {
-    if (!contact || !temperature || !loc.geo) return;
+    if (missing) return;
     // Where the visit is saved, not where the form was opened (the
     // salesperson may have walked to the next shop). Falls back to the
     // reading taken when the screen opened if GPS is slow right now.
@@ -150,17 +182,28 @@ export default function CapturePage() {
       transcript_en: tx?.state === "done" ? tx.transcript_en : null,
       transcript_lang: tx?.state === "done" ? tx.transcript_lang : null,
       captured_at: new Date().toISOString(),
-      contact_phone: contact.phone || null,
+      contact_phone: details.mobile,
+      contact_email: details.email.trim() || null,
+      contact_person: details.person.trim() || null,
+      dm: { met: dm.met, name: dm.name.trim() || null, role: dm.role, phone: dm.phone || null, meet_at: dmWhen },
+      photos: [...photos.board.map((p) => ({ kind: "board", blob: p.blob })), ...photos.software.map((p) => ({ kind: "software", blob: p.blob }))],
       // The phone already dealt with any meeting in this note (added it,
       // or the salesperson undid it), so the after-sync check skips it.
       followup_handled: tx?.state === "done",
     }, contact.name);
     setMessage(navigator.onLine ? `Saved: ${contact.name}` : `Saved on phone: ${contact.name}. It sends when signal returns.`);
+    [...photos.board, ...photos.software].forEach((p) => URL.revokeObjectURL(p.url));
     setContact(null); setTemperature(null); setProducts([]); clearVoice();
+    setDetails({ person: "", mobile: "", email: "" }); setDm(NO_DM); setDmMeeting(null); setPhotos(NO_PHOTOS);
   }
 
   const lw = LOCATION_WORDS[localStorage.getItem("ss_lang") === "ta" ? "ta" : "en"];
-  const missing = !contact ? "Pick who you met" : !temperature ? "Tap Cold, Warm or Hot" : !loc.geo ? (loc.state === "finding" ? lw.finding : "Turn on location to save") : null;
+  const missing = !contact ? "Pick who you met"
+    : !isMobile(details.mobile) ? "Add a 10-digit mobile number to save"
+    : details.email && !isEmail(details.email) ? "Fix the email or leave it empty"
+    : dm.met == null ? "Choose if you met the decision maker"
+    : dmPhoneBad(dm) ? "Fix the decision maker's mobile or leave it empty"
+    : !temperature ? "Tap Cold, Warm or Hot" : !loc.geo ? (loc.state === "finding" ? lw.finding : "Turn on location to save") : null;
   const latest = today[0];
 
   return (
@@ -174,7 +217,28 @@ export default function CapturePage() {
 
       <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
         <div style={label}>Who did you meet?</div>
-        <ContactPicker selected={contact} onSelect={setContact} />
+        <ContactPicker selected={contact} onSelect={pickContact} />
+        {contact && <ContactDetails value={details} onChange={setDetails} />}
+      </section>
+
+      <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+        <div style={label}>Did you meet the person who decides? <span style={{ color: COLORS.correction }}>*</span></div>
+        <DecisionMaker value={dm} onChange={setDm} followup={dm.met === false && (
+          <div role="status" style={{ display: "flex", alignItems: "center", gap: "8px", minHeight: "44px", padding: "4px 4px 4px 10px", borderRadius: "10px", background: "#E8F0EC" }}>
+            <span style={{ flex: 1, fontSize: "13px", fontWeight: 600, lineHeight: 1.35, color: COLORS.ledgerGreenDeep }}>
+              {!dmWhen ? "Pick a time to get a reminder to meet them."
+                : !contact ? `Pick who you met to set a reminder for ${fmtMeeting(dmWhen)}.`
+                : dmMeeting ? (dmMeeting.calendar === "added" ? `Added to calendar: ${fmtMeeting(dmWhen)}` : `Follow-up set: ${fmtMeeting(dmWhen)}. It rings at that time.`)
+                : `Remind me: meet ${dm.name.trim() || dm.role || "them"}, ${fmtMeeting(dmWhen)}`}
+            </span>
+            {dmWhen && contact && (
+              <button type="button" onClick={dmMeeting ? async () => { await undoMeeting(dmMeeting.handle); setDmMeeting(null); } : addDmFollowup}
+                style={{ flex: "none", height: "36px", padding: "0 12px", borderRadius: "8px", border: "none", background: dmMeeting ? COLORS.ink : COLORS.ledgerGreen, color: COLORS.textOnAccent, font: "600 13px Inter, sans-serif", cursor: "pointer" }}>
+                {dmMeeting ? "Undo" : "Add"}
+              </button>
+            )}
+          </div>
+        )} />
       </section>
 
       <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
@@ -185,6 +249,11 @@ export default function CapturePage() {
       <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
         <div style={label}>Interested in</div>
         <ProductChips selected={products} onChange={setProducts} />
+      </section>
+
+      <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+        <div style={label}>Photos (optional · up to 3 each)</div>
+        <PhotoGroups value={photos} onChange={setPhotos} />
       </section>
 
       {!voice ? (
