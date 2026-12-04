@@ -37,6 +37,16 @@ export async function allItems() {
   return (items || []).sort((a, b) => a.seq - b.seq);
 }
 function notify() { listeners.forEach((fn) => fn()); }
+
+// Something to run after a visit reaches the server (the voice-note
+// meeting check). Set once by the app; kept here to avoid an import loop.
+let captureHook = null;
+export function setCaptureHook(fn) { captureHook = fn; }
+
+export async function removeItem(client_id) {
+  await tx("readwrite", (s) => s.delete(client_id));
+  notify();
+}
 export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
 export const newId = () => crypto.randomUUID();
@@ -82,6 +92,7 @@ async function sendOne(item) {
     if (p.transcript) { f.append("transcript", p.transcript); f.append("transcript_en", p.transcript_en || ""); f.append("transcript_lang", p.transcript_lang || ""); }
     if (p.voice) f.append("voice_note", p.voice, "voice-note.webm");
     const res = await api.submitFieldCapture(f);
+    item.response = res;
     return res.id;
   }
   if (item.kind === "reminder") {
@@ -108,8 +119,11 @@ export function syncNow() {
           item.sent_at = new Date().toISOString();
           item.error = null;
           if (item.payload.voice) item.payload.voice = null; // the server has it now; free the phone's space
+          const res = item.response;
+          delete item.response;
           await put(item);
           notify();
+          if (item.kind === "capture" && captureHook) { try { await captureHook(item, res); } catch { /* never block the queue */ } }
         } catch (err) {
           item.error = err.message;
           await put(item);

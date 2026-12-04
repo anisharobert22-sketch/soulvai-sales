@@ -42,6 +42,13 @@ async function plugin() {
   return LN;
 }
 
+// A one-off notification right now (e.g. "Added to your calendar").
+export async function notifyNow(title, body) {
+  const ln = await plugin();
+  if (!ln) return;
+  await ln.schedule({ notifications: [{ id: Math.floor(Math.random() * 1e9), channelId: "followups", title, body, schedule: { at: new Date(Date.now() + 1000) } }] });
+}
+
 export async function askNotificationPermission() {
   const ln = await plugin();
   if (!ln) return "web";

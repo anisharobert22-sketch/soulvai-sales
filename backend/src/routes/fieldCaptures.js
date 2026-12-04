@@ -8,6 +8,12 @@ const { postInboxItem } = require("../lib/inbox");
 const speech = require("../lib/speech");
 
 const router = express.Router();
+
+// A meeting time found in the visit's transcript, so a phone that recorded
+// the note offline can add it to the salesperson's calendar once it syncs.
+function withFollowUp(capture) {
+  return { ...capture, followup: speech.findFollowUp(capture.transcript_en || capture.transcript || "") };
+}
 router.use(requireAuth);
 
 const UPLOAD_DIR = path.join(__dirname, "..", "..", "uploads", "voice-notes");
@@ -31,7 +37,7 @@ router.post("/", upload.single("voice_note"), async (req, res) => {
   // reply): return the copy already saved, change nothing.
   if (client_id) {
     const existing = await query("SELECT * FROM field_captures WHERE org_id = $1 AND client_id = $2", [req.user.org_id, client_id]);
-    if (existing.rows.length) return res.status(200).json(existing.rows[0]);
+    if (existing.rows.length) return res.status(200).json(withFollowUp(existing.rows[0]));
   }
   let products = req.body.products;
   if (typeof products === "string") {
@@ -110,7 +116,7 @@ router.post("/", upload.single("voice_note"), async (req, res) => {
     summary: `New ${temperature} capture${products.length ? " - " + products.join(", ") : ""}`,
   });
 
-  res.status(201).json({ ...capture, pipeline_card_id: cardId });
+  res.status(201).json(withFollowUp({ ...capture, pipeline_card_id: cardId }));
 });
 
 module.exports = router;

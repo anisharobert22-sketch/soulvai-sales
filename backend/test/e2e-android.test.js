@@ -142,6 +142,23 @@ test("owner report: admins only, own organization only, far locations flagged", 
   assert.equal((await call("/reports/owner", { token: field.token })).status, 403);
 });
 
+test("a visit's reply carries the meeting time found in its transcript; follow-ups can be undone", async () => {
+  const a = await login("9000000001"); const b = await login("9000000002");
+  const c = await call("/contacts", { method: "POST", token: a.token, body: { name: "Meeting Shop" } });
+  const f = new FormData(); f.append("contact_id", c.json.id); f.append("temperature", "warm");
+  f.append("transcript", "நாளை 11 மணிக்கு"); f.append("transcript_en", "He asked to meet tomorrow 11 am");
+  const v = await call("/field-captures", { method: "POST", token: a.token, form: f });
+  assert.equal(v.status, 201);
+  const ist = new Date(Date.now() + 330 * 60000); // tomorrow 11:00 India time
+  const want = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + 1, 11, 0) - 330 * 60000).toISOString();
+  assert.equal(v.json.followup, want);
+  const r = await call("/reminders", { method: "POST", token: a.token, body: { due_at: want, note: "Meeting with Meeting Shop" } });
+  assert.equal((await call(`/reminders/${r.json.id}`, { method: "DELETE", token: b.token })).status, 404); // other org
+  assert.equal((await call(`/reminders/${r.json.id}`, { method: "DELETE", token: a.token })).status, 204);
+  const left = await pool.query("SELECT count(*)::int n FROM follow_up_reminders WHERE id = $1", [r.json.id]);
+  assert.equal(left.rows[0].n, 0);
+});
+
 test("transcribe says plainly when transcripts are off", async () => {
   const { token } = await login("9000000001");
   const f = new FormData(); f.append("audio", new Blob([Buffer.from("x")], { type: "audio/webm" }), "a.webm");

@@ -57,6 +57,7 @@ export const api = {
   getMyReminders: (includeSnoozed = false) => request(`/reminders/mine${includeSnoozed ? "?include_snoozed=1" : ""}`),
   createReminder: (payload) => request("/reminders", { method: "POST", body: payload }),
   snoozeReminder: (id, snoozed_until) => request(`/reminders/${id}/snooze`, { method: "PATCH", body: { snoozed_until } }),
+  deleteReminder: (id) => request(`/reminders/${id}`, { method: "DELETE" }),
   completeReminder: (id) => request(`/reminders/${id}/complete`, { method: "PATCH" }),
   getOwnerReport: (from, to) => request(`/reports/owner?${new URLSearchParams({ from, to })}`),
   transcribe: (formData) => request("/voice/transcribe", { method: "POST", body: formData, isMultipart: true }),
