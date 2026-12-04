@@ -22,11 +22,18 @@ router.get("/", async (req, res) => {
 });
 
 router.post("/", async (req, res) => {
-  const { name, phone, notes } = req.body || {};
+  const { name, phone, notes, client_id } = req.body || {};
   if (!name) return res.status(400).json({ error: "name is required" });
+  // A phone resending a contact it made offline: return the first copy.
+  if (client_id) {
+    const existing = await query("SELECT * FROM contacts WHERE org_id = $1 AND client_id = $2", [req.user.org_id, client_id]);
+    if (existing.rows.length) return res.status(200).json(existing.rows[0]);
+  }
   const { rows } = await query(
-    "INSERT INTO contacts (org_id, name, phone, notes, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING *",
-    [req.user.org_id, name, phone || null, notes || null, req.user.sub]
+    `INSERT INTO contacts (org_id, name, phone, notes, created_by, client_id) VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (org_id, client_id) WHERE client_id IS NOT NULL DO UPDATE SET name = contacts.name
+     RETURNING *`,
+    [req.user.org_id, name, phone || null, notes || null, req.user.sub, client_id || null]
   );
   res.status(201).json(rows[0]);
 });

@@ -21,12 +21,22 @@ router.get("/mine", async (req, res) => {
 });
 
 router.post("/", async (req, res) => {
-  const { pipeline_card_id, contact_id, assigned_to, due_at, note } = req.body || {};
+  const { pipeline_card_id, contact_id, assigned_to, due_at, note, client_id } = req.body || {};
   if (!due_at) return res.status(400).json({ error: "due_at is required" });
+  if (client_id) {
+    const existing = await query("SELECT * FROM follow_up_reminders WHERE org_id = $1 AND client_id = $2", [req.user.org_id, client_id]);
+    if (existing.rows.length) return res.status(200).json(existing.rows[0]);
+  }
+  // A follow-up can only go to someone in the caller's own organization.
+  const assignee = assigned_to || req.user.sub;
+  const inOrg = await query("SELECT 1 FROM users WHERE id = $1 AND org_id = $2", [assignee, req.user.org_id]);
+  if (!inOrg.rows.length) return res.status(404).json({ error: "That person is not in your organization" });
   const { rows } = await query(
-    `INSERT INTO follow_up_reminders (org_id, pipeline_card_id, contact_id, assigned_to, due_at, note)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-    [req.user.org_id, pipeline_card_id || null, contact_id || null, assigned_to || req.user.sub, due_at, note || null]
+    `INSERT INTO follow_up_reminders (org_id, pipeline_card_id, contact_id, assigned_to, due_at, note, client_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (org_id, client_id) WHERE client_id IS NOT NULL DO UPDATE SET note = follow_up_reminders.note
+     RETURNING *`,
+    [req.user.org_id, pipeline_card_id || null, contact_id || null, assignee, due_at, note || null, client_id || null]
   );
   const reminder = rows[0];
   emitToUser(reminder.assigned_to, "reminder:new", reminder);

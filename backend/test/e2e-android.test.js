@@ -1,0 +1,116 @@
+// End-to-end checks for the Android app's backend changes, against a real
+// Postgres (DATABASE_URL). Run: node --test test/
+const { test, before, after } = require("node:test");
+const assert = require("node:assert");
+const { execFileSync } = require("child_process");
+const path = require("path");
+
+process.env.JWT_SECRET ||= "test-secret";
+process.env.SPEECH_DISABLED = "true";
+process.env.PORT = "0";
+const { server, start } = require("../src/server");
+const { findFollowUp } = require("../src/lib/speech");
+const { pool } = require("../src/db/pool");
+let base;
+
+async function call(p, { method = "GET", token, body, form, origin } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (origin) headers.Origin = origin;
+  if (body) headers["Content-Type"] = "application/json";
+  const res = await fetch(base + p, { method, headers, body: form || (body && JSON.stringify(body)) });
+  const text = await res.text();
+  let json; try { json = JSON.parse(text); } catch { json = text; }
+  return { status: res.status, json, headers: res.headers };
+}
+function seed(name, phone) {
+  execFileSync("node", [path.join(__dirname, "..", "scripts", "seed-org.js"), "--name", name, "--admin-name", "A " + name,
+    "--admin-phone", phone, "--admin-password", "pw-" + phone], { env: process.env });
+}
+
+before(async () => {
+  await start();
+  base = `http://127.0.0.1:${server.address().port}`;
+  seed("OrgA", "9000000001");
+  seed("OrgB", "9000000002");
+});
+after(async () => { server.close(); await pool.end(); });
+
+const login = async (phone) => (await call("/auth/login", { method: "POST", body: { phone, password: "pw-" + phone } })).json;
+
+test("only SoulvAI front ends get CORS access", async () => {
+  for (const o of ["https://app.soulvai.ai", "https://localhost"]) {
+    const r = await call("/health", { origin: o });
+    assert.equal(r.headers.get("access-control-allow-origin"), o);
+  }
+  const bad = await call("/health", { origin: "https://evil.example" });
+  assert.equal(bad.headers.get("access-control-allow-origin"), null);
+});
+
+test("offline resends create one contact, one visit, one card, one follow-up", async () => {
+  const { token, user } = await login("9000000001");
+  const cid = "11111111-1111-4111-8111-111111111111";
+  const c1 = await call("/contacts", { method: "POST", token, body: { name: "Lucky Hardware", phone: "944", client_id: cid } });
+  const c2 = await call("/contacts", { method: "POST", token, body: { name: "Lucky Hardware", phone: "944", client_id: cid } });
+  assert.equal(c1.status, 201); assert.equal(c2.status, 200); assert.equal(c1.json.id, c2.json.id);
+
+  const vid = "22222222-2222-4222-8222-222222222222";
+  const mk = () => {
+    const f = new FormData();
+    f.append("contact_id", c1.json.id); f.append("temperature", "hot"); f.append("products", JSON.stringify(["Trade billing"]));
+    f.append("client_id", vid); f.append("note", "Wants e-way bill"); f.append("captured_at", "2026-12-04T05:30:00Z");
+    f.append("transcript", "முருகன் சார்"); f.append("transcript_en", "Murugan sir"); f.append("transcript_lang", "ta-in");
+    f.append("voice_note", new Blob([Buffer.from("OggS-fake")], { type: "audio/webm" }), "v.webm");
+    return f;
+  };
+  const v1 = await call("/field-captures", { method: "POST", token, form: mk() });
+  const v2 = await call("/field-captures", { method: "POST", token, form: mk() });
+  assert.equal(v1.status, 201, JSON.stringify(v1.json)); assert.equal(v2.status, 200); assert.equal(v1.json.id, v2.json.id);
+  assert.equal(v1.json.note, "Wants e-way bill"); assert.equal(v1.json.transcript_en, "Murugan sir");
+  assert.equal(new Date(v1.json.captured_at).toISOString(), "2026-12-04T05:30:00.000Z");
+  const db = await pool.query("SELECT count(*)::int n FROM field_captures WHERE client_id = $1", [vid]);
+  assert.equal(db.rows[0].n, 1);
+  const cards = await pool.query("SELECT count(*)::int n FROM pipeline_cards WHERE contact_id = $1", [c1.json.id]);
+  assert.equal(cards.rows[0].n, 1);
+
+  const rid = "33333333-3333-4333-8333-333333333333";
+  const due = new Date(Date.now() + 3600e3).toISOString();
+  const r1 = await call("/reminders", { method: "POST", token, body: { contact_id: c1.json.id, due_at: due, note: "Demo", client_id: rid } });
+  const r2 = await call("/reminders", { method: "POST", token, body: { contact_id: c1.json.id, due_at: due, note: "Demo", client_id: rid } });
+  assert.equal(r1.status, 201); assert.equal(r2.status, 200); assert.equal(r1.json.id, r2.json.id);
+  assert.equal(r1.json.assigned_to, user.id);
+});
+
+test("website-style saves without client_id still work as before", async () => {
+  const { token } = await login("9000000001");
+  const c = await call("/contacts", { method: "POST", token, body: { name: "Walk-in" } });
+  const f = new FormData(); f.append("contact_id", c.json.id); f.append("temperature", "cold");
+  const v = await call("/field-captures", { method: "POST", token, form: f });
+  assert.equal(v.status, 201); assert.equal(v.json.client_id, null);
+});
+
+test("no cross-organization writes", async () => {
+  const a = await login("9000000001"); const b = await login("9000000002");
+  const r = await call("/reminders", { method: "POST", token: a.token, body: { assigned_to: b.user.id, due_at: new Date(Date.now() + 9e6).toISOString() } });
+  assert.equal(r.status, 404);
+  const bc = await call("/contacts", { method: "POST", token: b.token, body: { name: "B's lead" } });
+  const f = new FormData(); f.append("contact_id", bc.json.id); f.append("temperature", "warm");
+  const v = await call("/field-captures", { method: "POST", token: a.token, form: f });
+  assert.equal(v.status, 404);
+});
+
+test("transcribe says plainly when transcripts are off", async () => {
+  const { token } = await login("9000000001");
+  const f = new FormData(); f.append("audio", new Blob([Buffer.from("x")], { type: "audio/webm" }), "a.webm");
+  const r = await call("/voice/transcribe", { method: "POST", token, form: f });
+  assert.equal(r.status, 503); assert.match(r.json.error, /voice note is still saved/);
+});
+
+test("follow-up times are found in notes, India time", () => {
+  const now = new Date("2026-12-04T03:00:00Z"); // Fri 08:30 IST
+  assert.equal(findFollowUp("Demo at the main branch on Monday, 10 am.", now), "2026-12-07T04:30:00.000Z");
+  assert.equal(findFollowUp("call tomorrow at 4", now), "2026-12-05T10:30:00.000Z");
+  assert.equal(findFollowUp("send price list today 5:30 pm", now), "2026-12-04T12:00:00.000Z");
+  assert.equal(findFollowUp("he liked the demo", now), null);
+  assert.equal(findFollowUp("call at 7 am today", new Date("2026-12-04T03:00:00Z")), null); // already past
+});
