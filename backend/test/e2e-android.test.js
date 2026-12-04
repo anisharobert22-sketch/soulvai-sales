@@ -110,6 +110,38 @@ test("no cross-organization writes", async () => {
   assert.equal(v.status, 404);
 });
 
+test("owner report: admins only, own organization only, far locations flagged", async () => {
+  const a = await login("9000000001"); const b = await login("9000000002");
+  const c = await call("/contacts", { method: "POST", token: a.token, body: { name: "Geo Shop", phone: "900" } });
+  const visit = async (lat, lng, at) => {
+    const f = new FormData(); f.append("contact_id", c.json.id); f.append("temperature", "hot");
+    f.append("geo_lat", lat); f.append("geo_lng", lng); f.append("captured_at", at);
+    assert.equal((await call("/field-captures", { method: "POST", token: a.token, form: f })).status, 201);
+  };
+  const t0 = Date.now() - 3 * 3600e3;
+  await visit(10.787, 79.138, new Date(t0).toISOString());
+  await visit(10.7871, 79.1381, new Date(t0 + 3600e3).toISOString());
+  await visit(10.85, 79.138, new Date(t0 + 7200e3).toISOString()); // ~7 km north
+  const r = await call("/reports/owner", { token: a.token });
+  assert.equal(r.status, 200);
+  const geo = r.json.visits.filter((v) => v.contact_name === "Geo Shop").reverse();
+  assert.deepEqual(geo.map((v) => v.location), ["first", "ok", "far"]);
+  assert.ok(geo[2].far_km > 6 && geo[2].far_km < 8);
+  assert.equal(geo[0].first_visit, true); assert.equal(geo[1].first_visit, false);
+  assert.equal(r.json.kpis.location_flags, 1);
+  const me = r.json.team.find((t) => t.user_id === a.user.id);
+  assert.ok(me.visits >= 3 && me.hot >= 3);
+  assert.equal(r.json.pipeline.stages.length, 7);
+  // another organization's admin sees none of it
+  const other = await call("/reports/owner", { token: b.token });
+  assert.equal(other.json.visits.filter((v) => v.contact_name === "Geo Shop").length, 0);
+  // a non-admin is refused
+  const u = await call("/auth/users", { method: "POST", token: a.token, body: { name: "Field One", phone: "9000000011", password: "pw-9000000011", role: "salesperson" } });
+  assert.ok(u.status < 300, JSON.stringify(u.json));
+  const field = await login("9000000011");
+  assert.equal((await call("/reports/owner", { token: field.token })).status, 403);
+});
+
 test("transcribe says plainly when transcripts are off", async () => {
   const { token } = await login("9000000001");
   const f = new FormData(); f.append("audio", new Blob([Buffer.from("x")], { type: "audio/webm" }), "a.webm");

@@ -9,6 +9,7 @@ import BoardPage from "./pages/BoardPage.jsx";
 import InboxPage from "./pages/InboxPage.jsx";
 import TeamPage from "./pages/TeamPage.jsx";
 import MePage from "./pages/MePage.jsx";
+import OwnerPage from "./pages/OwnerPage.jsx";
 import { startAutoSync, refreshContactCache } from "./lib/outbox.js";
 import { askNotificationPermission, scheduleFollowUps } from "./lib/native.js";
 
@@ -49,6 +50,7 @@ export default function App() {
           <Route path="/board" element={<RequireAuth><BoardPage /></RequireAuth>} />
           <Route path="/inbox" element={<RequireAuth><InboxPage /></RequireAuth>} />
           <Route path="/team" element={<RequireAuth><TeamPage /></RequireAuth>} />
+          <Route path="/owner" element={<RequireAuth><OwnerPage /></RequireAuth>} />
           <Route path="/me" element={<RequireAuth><MePage /></RequireAuth>} />
           <Route path="*" element={<Navigate to="/capture" replace />} />
         </Routes>

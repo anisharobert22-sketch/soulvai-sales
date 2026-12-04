@@ -14,6 +14,10 @@
     "LocalNotifications": {
       "smallIcon": "ic_stat_followup",
       "iconColor": "#1F5D46"
+    },
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "LIGHT"
     }
   }
 }

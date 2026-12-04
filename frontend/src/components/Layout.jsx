@@ -26,6 +26,7 @@ const NAV_ITEMS = [
 ];
 
 const ADMIN_NAV_ITEMS = [
+  { to: "/owner", label: "Owner view", icon: <Icon><path d="M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11z" /><circle cx="12" cy="10" r="2.5" /></Icon> },
   { to: "/team", label: "Team", icon: ICONS.team },
 ];
 
@@ -66,7 +67,7 @@ export default function Layout({ children }) {
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: isPhone ? "column" : "row", height: "100vh", background: COLORS.parchment }}>
+    <div style={{ display: "flex", flexDirection: isPhone ? "column" : "row", height: "100vh", boxSizing: "border-box", paddingTop: "var(--safe-top)", background: COLORS.parchment }}>
       {!isPhone && (
         <div style={{ width: "220px", flexShrink: 0, borderRight: `1.5px solid ${COLORS.border}`, padding: SPACE.lg, display: "flex", flexDirection: "column" }}>
           <div style={{ fontFamily: FONTS.display, fontWeight: 600, fontSize: "18px", color: COLORS.ledgerGreen, marginBottom: SPACE.xl }}>
@@ -89,7 +90,7 @@ export default function Layout({ children }) {
         </div>
       )}
 
-      <div style={{ flex: 1, overflowY: "auto", padding: isPhone ? SPACE.md : SPACE.xl, paddingBottom: isPhone ? "80px" : SPACE.xl }}>
+      <div style={{ flex: 1, overflowY: "auto", padding: isPhone ? SPACE.md : SPACE.xl, paddingBottom: isPhone ? "calc(80px + var(--safe-bottom))" : SPACE.xl }}>
         {children}
       </div>
 
@@ -178,7 +179,8 @@ function bottomNavStyle(isActive) {
     justifyContent: "center",
     gap: "4px",
     minHeight: "64px",
-    paddingBottom: "env(safe-area-inset-bottom)",
+    paddingBottom: "var(--safe-bottom)",
+    boxSizing: "content-box",
     textDecoration: "none",
     color: isActive ? COLORS.ledgerGreen : COLORS.inkSoft,
   };

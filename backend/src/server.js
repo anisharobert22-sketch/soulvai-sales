@@ -16,6 +16,7 @@ const fieldCapturesRoutes = require("./routes/fieldCaptures");
 const inboxRoutes = require("./routes/inbox");
 const remindersRoutes = require("./routes/reminders");
 const voiceRoutes = require("./routes/voice");
+const reportsRoutes = require("./routes/reports");
 
 const app = express();
 // Only SoulvAI's own front ends may call this API from a browser: the
@@ -39,6 +40,7 @@ app.use("/field-captures", fieldCapturesRoutes);
 app.use("/inbox", inboxRoutes);
 app.use("/reminders", remindersRoutes);
 app.use("/voice", voiceRoutes);
+app.use("/reports", reportsRoutes);
 
 // Centralized so a route's thrown error becomes a clean 500 instead of an
 // unhandled-rejection crash - a stray null contact_id etc. shouldn't take
