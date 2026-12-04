@@ -48,3 +48,7 @@ button {
   -webkit-user-select: none;
   user-select: none;
 }
+
+/* Any number that opens its details: pointer cursor and a green edge on hover/focus. */
+.drill { cursor: pointer; font: inherit; color: inherit; text-align: inherit; }
+.drill:hover, .drill:focus-visible { border-color: #1F5D46 !important; outline: none; box-shadow: 0 0 0 1px #1F5D46; }

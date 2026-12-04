@@ -80,7 +80,7 @@ export default function Layout({ children }) {
                 {item.to === "/inbox" && unread > 0 && <Badge count={unread} />}
               </NavLink>
             ))}
-            {user?.role === "admin" && ADMIN_NAV_ITEMS.map((item) => (
+            {(user?.role === "admin" ? ADMIN_NAV_ITEMS : [{ ...ADMIN_NAV_ITEMS[0], label: "My numbers" }]).map((item) => (
               <NavLink key={item.to} to={item.to} style={({ isActive }) => navStyle(isActive)}>
                 <span>{item.icon}</span> {item.label}
               </NavLink>

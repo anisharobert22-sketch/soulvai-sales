@@ -12,9 +12,14 @@ export default function MePage() {
   const { user, organization, logout, updateAvailable } = useAuth();
   const navigate = useNavigate();
   const [waiting, setWaiting] = useState([]);
+  const [failed, setFailed] = useState([]);
 
   useEffect(() => {
-    const load = async () => setWaiting((await allItems()).filter((i) => i.status !== "sent"));
+    const load = async () => {
+      const all = await allItems();
+      setWaiting(all.filter((i) => i.status === "saved"));
+      setFailed(all.filter((i) => i.status === "failed"));
+    };
     load();
     return onChange(load);
   }, []);
@@ -55,14 +60,27 @@ export default function MePage() {
         )}
       </div>
 
+      {failed.length > 0 && (
+        <div role="alert" style={{ background: "#F6E1DE", border: `1px solid ${COLORS.correction}`, borderRadius: "12px", padding: "12px 14px", display: "flex", flexDirection: "column", gap: "6px" }}>
+          <div style={{ fontSize: "15px", fontWeight: 700, color: COLORS.correction }}>{failed.length} item{failed.length === 1 ? "" : "s"} could not be saved</div>
+          {failed.slice(0, 5).map((f) => (
+            <div key={f.client_id} style={{ fontSize: "13px", lineHeight: 1.4 }}><b>{f.label}</b> — {f.error}</div>
+          ))}
+          <div style={{ fontSize: "12px", color: COLORS.inkSoft }}>Everything else kept sending. Tell your admin if this keeps happening.</div>
+        </div>
+      )}
+
+      {user ? (
+        <button type="button" onClick={() => navigate("/owner")} style={{ ...btn, border: "none", background: COLORS.ink, color: COLORS.textOnAccent }}>
+          {user?.role === "admin" ? "Owner view · live map and reports" : "My numbers"}
+        </button>
+      ) : null}
+
       {user?.role === "cce" && (
         <button type="button" onClick={toggleAvailable} aria-pressed={!!user.available}
           style={{ ...btn, border: `1.5px solid ${COLORS.border}`, background: COLORS.cardBg, color: COLORS.ink }}>
           {user.available ? "✓ Available for new leads" : "Not taking new leads · tap to turn on"}
         </button>
-      )}
-      {user?.role === "admin" && (
-        <button type="button" onClick={() => navigate("/owner")} style={{ ...btn, border: "none", background: COLORS.ink, color: COLORS.textOnAccent }}>Owner view · live map and reports</button>
       )}
       {user?.role === "admin" && (
         <button type="button" onClick={() => navigate("/team")} style={{ ...btn, border: `1.5px solid ${COLORS.border}`, background: COLORS.cardBg, color: COLORS.ink }}>Team and products</button>

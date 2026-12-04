@@ -22,7 +22,9 @@ async function request(path, { method = "GET", body, isMultipart = false } = {})
       const data = await res.json();
       message = data.error || message;
     } catch { /* body wasn't JSON */ }
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = res.status;
+    throw err;
   }
   if (res.status === 204) return null;
   return res.json();
@@ -60,5 +62,7 @@ export const api = {
   deleteReminder: (id) => request(`/reminders/${id}`, { method: "DELETE" }),
   completeReminder: (id) => request(`/reminders/${id}/complete`, { method: "PATCH" }),
   getOwnerReport: (from, to) => request(`/reports/owner?${new URLSearchParams({ from, to })}`),
+  getReportDetails: (params) => request(`/reports/details?${new URLSearchParams(Object.fromEntries(Object.entries(params).filter(([, v]) => v != null && v !== "")))}`),
+  getShopHistory: (contactId) => request(`/reports/shop/${contactId}`),
   transcribe: (formData) => request("/voice/transcribe", { method: "POST", body: formData, isMultipart: true }),
 };
