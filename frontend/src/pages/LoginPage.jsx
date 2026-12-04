@@ -43,7 +43,7 @@ export default function LoginPage() {
   const input = { flex: 1, minWidth: 0, border: "none", background: "transparent", font: "500 18px Inter, sans-serif", color: COLORS.ink, outline: "none" };
 
   return (
-    <div style={{ minHeight: "100vh", boxSizing: "border-box", background: COLORS.parchment, color: COLORS.ink, fontFamily: font, display: "flex", justifyContent: "center", padding: "max(40px, env(safe-area-inset-top)) 24px 28px" }}>
+    <div style={{ minHeight: "100vh", boxSizing: "border-box", background: COLORS.parchment, color: COLORS.ink, fontFamily: font, display: "flex", justifyContent: "center", padding: "calc(24px + var(--safe-top)) 24px calc(28px + var(--safe-bottom))" }}>
       <div style={{ width: "100%", maxWidth: "400px", display: "flex", flexDirection: "column" }}>
         <div role="group" aria-label="Language" style={{ alignSelf: "flex-start", display: "flex", gap: "6px", background: COLORS.parchmentDeep, borderRadius: "22px", padding: "4px" }}>
           {[["en", "English", "Inter, sans-serif"], ["ta", "தமிழ்", "'Noto Sans Tamil', sans-serif"]].map(([k, t, f]) => (

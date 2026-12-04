@@ -11,6 +11,12 @@
   --color-border: #D9CBA8;
   --color-cardBg: #FBF7EE;
   --color-textOnAccent: #FAF6EC;
+  /* Room for the phone's own bars. Android draws the app behind the status
+     bar (time, network) and the gesture bar; these are their heights. env()
+     is the browser's value, --safe-area-inset-* is what Capacitor supplies
+     on Android WebViews that report env() as 0. Both are 0 on a laptop. */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
 }
 
 * { box-sizing: border-box; }
