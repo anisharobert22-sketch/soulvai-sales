@@ -33,9 +33,9 @@ export function fmtMeeting(iso) {
 }
 
 // Returns a handle for undoMeeting, and what happened: { calendar: "added" | "denied" | "web" | "failed" }.
-export async function addMeeting({ contact, whenIso, note, geo }) {
+export async function addMeeting({ contact, whenIso, note, geo, title: givenTitle }) {
   const start = Date.parse(whenIso);
-  const title = `Meeting with ${contact.name}`;
+  const title = givenTitle || `Meeting with ${contact.name}`;
   const reminderId = newId();
   await queueReminder({ client_id: reminderId, contact_id: contact.id, due_at: whenIso, note: `${title}${note ? ` — ${note.slice(0, 140)}` : ""}` }, contact.name);
 

@@ -124,8 +124,10 @@ export default function OwnerPage() {
   function exportExcel() {
     const label = PERIODS.find((p) => p[0] === period)[1].toLowerCase().replace(/\s+/g, "-");
     download(`soulvai-sales-visits-${label}.csv`, [
-      ["When", "Salesperson", "Shop", "Phone", "Interest", "Products", "Notes", "Transcript (English)", "Latitude", "Longitude", "Location check", "First visit"],
-      ...visits.map((v) => [dayHm(v.captured_at), v.user_name, v.contact_name, v.contact_phone, TEMPERATURE_STYLE[v.temperature].label, (v.products || []).join("; "), v.note, v.transcript_en || v.transcript, v.geo_lat, v.geo_lng,
+      ["When", "Salesperson", "Shop", "Contact person", "Phone", "Email", "Decision maker met", "Decision maker", "Meet them at", "Photos", "Interest", "Products", "Notes", "Transcript (English)", "Latitude", "Longitude", "Location check", "First visit"],
+      ...visits.map((v) => [dayHm(v.captured_at), v.user_name, v.contact_name, v.contact_person, v.contact_phone, v.contact_email,
+        v.dm_met === true ? "Yes" : v.dm_met === false ? "No" : "", [v.dm_name, v.dm_role, v.dm_phone].filter(Boolean).join(", "), v.dm_meet_at ? dayHm(v.dm_meet_at) : "",
+        (v.photos || []).map((p) => `${api.API_BASE}${p.url}`).join(" "), TEMPERATURE_STYLE[v.temperature].label, (v.products || []).join("; "), v.note, v.transcript_en || v.transcript, v.geo_lat, v.geo_lng,
         v.location === "far" ? `${v.far_km} km from earlier visits` : v.location === "ok" ? "Matches" : v.location === "first" ? "First located visit" : "No location", v.first_visit ? "Yes" : "No"]),
       [], ["Salesperson", "Visits", "New shops", "Hot", "Follow-ups done", "Follow-ups missed", "Won", "First visit", "Last visit"],
       ...(data?.team || []).map((t) => [t.name, t.visits, t.new_shops, t.hot, t.followups_done, t.followups_missed, t.won, t.first_visit_at ? dayHm(t.first_visit_at) : "", t.last_visit_at ? dayHm(t.last_visit_at) : ""]),
@@ -145,6 +147,7 @@ export default function OwnerPage() {
     ["new_shops", "New shops", k.new_shops, "first-time visits", COLORS.ink],
     ["hot", "Hot leads", k.hot, "marked Hot", red(k.hot)],
     ["missed", "Follow-ups missed", k.followups_missed, "late and not done", red(k.followups_missed)],
+    ["dm_not_met", "! Decision maker not met", k.dm_not_met, "meet them again", k.dm_not_met ? "#7F5410" : COLORS.ink],
     ["flags", "Location flags", k.location_flags, `over ${data.rules.far_km} km from earlier visits`, red(k.location_flags)],
   ] : [
     ["visits", "Visits", k.visits, "saved by you", COLORS.ink],

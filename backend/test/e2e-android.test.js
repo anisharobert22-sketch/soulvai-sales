@@ -50,8 +50,8 @@ test("only SoulvAI front ends get CORS access", async () => {
 test("offline resends create one contact, one visit, one card, one follow-up", async () => {
   const { token, user } = await login("9000000001");
   const cid = "11111111-1111-4111-8111-111111111111";
-  const c1 = await call("/contacts", { method: "POST", token, body: { name: "Lucky Hardware", phone: "944", client_id: cid } });
-  const c2 = await call("/contacts", { method: "POST", token, body: { name: "Lucky Hardware", phone: "944", client_id: cid } });
+  const c1 = await call("/contacts", { method: "POST", token, body: { name: "Lucky Hardware", phone: "+91 94431 22345", client_id: cid } });
+  const c2 = await call("/contacts", { method: "POST", token, body: { name: "Lucky Hardware", phone: "+91 94431 22345", client_id: cid } });
   assert.equal(c1.status, 201); assert.equal(c2.status, 200); assert.equal(c1.json.id, c2.json.id);
 
   const vid = "22222222-2222-4222-8222-222222222222";
@@ -112,7 +112,7 @@ test("no cross-organization writes", async () => {
 
 test("owner report: whole org for admins, own data for others, every number has details", async () => {
   const a = await login("9000000001"); const b = await login("9000000002");
-  const c = await call("/contacts", { method: "POST", token: a.token, body: { name: "Geo Shop", phone: "900" } });
+  const c = await call("/contacts", { method: "POST", token: a.token, body: { name: "Geo Shop", phone: "9443100900" } });
   const visit = async (lat, lng, at) => {
     const f = new FormData(); f.append("contact_id", c.json.id); f.append("temperature", "hot");
     f.append("geo_lat", lat); f.append("geo_lng", lng); f.append("captured_at", at);
@@ -183,6 +183,61 @@ test("a visit's reply carries the meeting time found in its transcript; follow-u
   assert.equal((await call(`/reminders/${r.json.id}`, { method: "DELETE", token: a.token })).status, 204);
   const left = await pool.query("SELECT count(*)::int n FROM follow_up_reminders WHERE id = $1", [r.json.id]);
   assert.equal(left.rows[0].n, 0);
+});
+
+test("contact mobile and email, decision maker, photos", async () => {
+  const { token } = await login("9000000001");
+  const c = await call("/contacts", { method: "POST", token, body: { name: "Sri Balaji Stores" } });
+  assert.equal(c.status, 201);
+  assert.equal((await call("/contacts", { method: "POST", token, body: { name: "X", phone: "94431" } })).status, 400);
+  assert.equal((await call("/contacts", { method: "POST", token, body: { name: "X", phone: "5443122345" } })).status, 400);
+  assert.equal((await call("/contacts", { method: "POST", token, body: { name: "X", email: "a@b" } })).status, 400);
+  const mkForm = () => { const f = new FormData(); f.append("contact_id", c.json.id); f.append("temperature", "warm"); return f; };
+  const jpg = (n) => new Blob([Buffer.from("\xff\xd8fake" + n)], { type: "image/jpeg" });
+
+  // bad details are refused and nothing is saved
+  let f = mkForm(); f.append("contact_phone", "94431 2234");
+  assert.equal((await call("/field-captures", { method: "POST", token, form: f })).status, 400);
+  f = mkForm(); f.append("contact_phone", "9443122346"); f.append("contact_email", "ravi@shop");
+  assert.equal((await call("/field-captures", { method: "POST", token, form: f })).status, 400);
+  f = mkForm(); f.append("dm_met", "no"); f.append("dm_role", "Cousin");
+  assert.equal((await call("/field-captures", { method: "POST", token, form: f })).status, 400);
+  f = mkForm(); f.append("board_photos", new Blob(["x"], { type: "text/plain" }), "a.txt");
+  assert.equal((await call("/field-captures", { method: "POST", token, form: f })).status, 400);
+  f = mkForm(); for (let i = 0; i < 4; i++) f.append("board_photos", jpg(i), `b${i}.jpg`);
+  assert.equal((await call("/field-captures", { method: "POST", token, form: f })).status, 400);
+  assert.equal((await pool.query("SELECT count(*)::int n FROM field_captures WHERE contact_id = $1", [c.json.id])).rows[0].n, 0);
+
+  // a good visit: details saved on the shop, decision maker and photos on the visit
+  f = mkForm();
+  f.append("contact_person", "Ravi"); f.append("contact_phone", "+91 94431-22346"); f.append("contact_email", "ravi@balaji.in");
+  f.append("dm_met", "no"); f.append("dm_name", "Murugan"); f.append("dm_role", "Owner"); f.append("dm_phone", "09443122347");
+  f.append("dm_meet_at", "2026-12-05T05:30:00Z");
+  f.append("board_photos", jpg(1), "b1.jpg"); f.append("board_photos", jpg(2), "b2.jpg"); f.append("software_photos", jpg(3), "s1.jpg");
+  const v = await call("/field-captures", { method: "POST", token, form: f });
+  assert.equal(v.status, 201, JSON.stringify(v.json));
+  assert.equal(v.json.dm_met, false); assert.equal(v.json.dm_name, "Murugan"); assert.equal(v.json.dm_phone, "9443122347");
+  assert.deepEqual(v.json.photos.map((p) => p.kind), ["board", "board", "software"]);
+  const shot = await fetch(base + v.json.photos[0].url);
+  assert.equal(shot.status, 200);
+  const shop = (await pool.query("SELECT phone, email, contact_person FROM contacts WHERE id = $1", [c.json.id])).rows[0];
+  assert.deepEqual(shop, { phone: "9443122346", email: "ravi@balaji.in", contact_person: "Ravi" });
+
+  // met the decision maker: no decision-maker fields kept
+  f = mkForm(); f.append("dm_met", "yes"); f.append("dm_name", "ignored");
+  const v2 = await call("/field-captures", { method: "POST", token, form: f });
+  assert.equal(v2.json.dm_met, true); assert.equal(v2.json.dm_name, null);
+
+  // owner view: counted, listed, and shown in the shop's history
+  const from = "2000-01-01T00:00:00Z", to = new Date(Date.now() + 60000).toISOString();
+  const rep = await call(`/reports/owner?from=${from}&to=${to}`, { token });
+  assert.ok(rep.json.kpis.dm_not_met >= 1);
+  const det = await call(`/reports/details?kind=dm_not_met&from=${from}&to=${to}`, { token });
+  assert.equal(det.json.rows.length, rep.json.kpis.dm_not_met);
+  const row = det.json.rows.find((r) => r.id === v.json.id);
+  assert.equal(row.dm_role, "Owner"); assert.equal(row.photos.length, 3); assert.equal(row.contact_email, "ravi@balaji.in");
+  const hist = await call(`/reports/shop/${c.json.id}`, { token });
+  assert.equal(hist.json.contact.contact_person, "Ravi"); assert.equal(hist.json.visits.find((x) => x.id === v.json.id).photos.length, 3);
 });
 
 test("transcribe says plainly when transcripts are off", async () => {

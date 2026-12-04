@@ -75,7 +75,7 @@ async function serverContactId(ref) {
 async function sendOne(item) {
   const p = item.payload;
   if (item.kind === "contact") {
-    const res = await api.createContact({ name: p.name, phone: p.phone, client_id: p.client_id });
+    const res = await api.createContact({ name: p.name, client_id: p.client_id });
     return res.id;
   }
   if (item.kind === "capture") {
@@ -91,6 +91,19 @@ async function sendOne(item) {
     if (p.geo) { f.append("geo_lat", p.geo.lat); f.append("geo_lng", p.geo.lng); }
     if (p.transcript) { f.append("transcript", p.transcript); f.append("transcript_en", p.transcript_en || ""); f.append("transcript_lang", p.transcript_lang || ""); }
     if (p.voice) f.append("voice_note", p.voice, "voice-note.webm");
+    if (p.contact_phone) f.append("contact_phone", p.contact_phone);
+    if (p.contact_email) f.append("contact_email", p.contact_email);
+    if (p.contact_person) f.append("contact_person", p.contact_person);
+    if (p.dm) {
+      f.append("dm_met", p.dm.met ? "yes" : "no");
+      if (!p.dm.met) {
+        if (p.dm.name) f.append("dm_name", p.dm.name);
+        if (p.dm.role) f.append("dm_role", p.dm.role);
+        if (p.dm.phone) f.append("dm_phone", p.dm.phone);
+        if (p.dm.meet_at) f.append("dm_meet_at", p.dm.meet_at);
+      }
+    }
+    (p.photos || []).forEach((ph, i) => f.append(ph.kind === "software" ? "software_photos" : "board_photos", ph.blob, `${ph.kind}-${i + 1}.jpg`));
     const res = await api.submitFieldCapture(f);
     item.response = res;
     return res.id;
@@ -119,6 +132,7 @@ export function syncNow() {
           item.sent_at = new Date().toISOString();
           item.error = null;
           if (item.payload.voice) item.payload.voice = null; // the server has it now; free the phone's space
+          if (item.payload.photos?.length) item.payload.photos = [];
           const res = item.response;
           delete item.response;
           await put(item);

@@ -31,7 +31,8 @@ function scope(req) {
 async function visitsIn(s, extraWhere = "", extraArgs = []) {
   const { rows } = await query(
     `SELECT f.id, f.captured_at, f.temperature, f.products, f.note, f.transcript, f.transcript_en, f.voice_note_url,
-            f.geo_lat, f.geo_lng, c.id AS contact_id, c.name AS contact_name, c.phone AS contact_phone,
+            f.geo_lat, f.geo_lng, f.dm_met, f.dm_name, f.dm_role, f.dm_phone, f.dm_meet_at, f.photos,
+            c.id AS contact_id, c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email, c.contact_person,
             u.id AS user_id, u.name AS user_name,
             NOT EXISTS (SELECT 1 FROM field_captures p WHERE p.contact_id = f.contact_id AND p.captured_at < f.captured_at) AS first_visit,
             prev.lat AS prev_lat, prev.lng AS prev_lng
@@ -123,6 +124,7 @@ router.get("/owner", async (req, res) => {
       followups_missed: missedBy[u.id] || 0,
       won: wonBy[u.id] || 0,
       location_flags: mine.filter((v) => v.location === "far").length,
+      dm_not_met: mine.filter((v) => v.dm_met === false).length,
       first_visit_at: mine.length ? mine[mine.length - 1].captured_at : null,
       last_visit_at: mine.length ? mine[0].captured_at : null,
     };
@@ -143,6 +145,7 @@ router.get("/owner", async (req, res) => {
       followups_due: dueQ.length,
       won: wonQ.length,
       location_flags: visits.filter((v) => v.location === "far").length,
+      dm_not_met: visits.filter((v) => v.dm_met === false).length,
       no_location: visits.filter((v) => v.location === "none").length,
     },
     visits, team,
@@ -166,6 +169,7 @@ const VISIT_KINDS = {
   hot: (v) => v.temperature === "hot",
   flags: (v) => v.location === "far",
   no_location: (v) => v.location === "none",
+  dm_not_met: (v) => v.dm_met === false,
 };
 const STAGES = ["new_lead", "contacted", "demo_scheduled", "proposal_sent", "negotiation", "closed_won", "closed_lost"];
 router.get("/details", async (req, res) => {
@@ -186,7 +190,7 @@ router.get("/details", async (req, res) => {
       : await cards(s, "p.stage = 'closed_lost' AND trim(p.objection_reason) = $3", [reason]);
     return res.json({ kind, type: "leads", rows });
   }
-  res.status(400).json({ error: "kind must be one of visits, new_shops, hot, flags, no_location, missed, due, done, won, stale, stage, lost" });
+  res.status(400).json({ error: "kind must be one of visits, new_shops, hot, flags, no_location, dm_not_met, missed, due, done, won, stale, stage, lost" });
 });
 
 // GET /reports/shop/:contactId — one shop's whole history: every visit by
@@ -194,12 +198,12 @@ router.get("/details", async (req, res) => {
 // salespeople too, so they know what happened before they walk in.
 router.get("/shop/:contactId", async (req, res) => {
   if (!UUID.test(req.params.contactId)) return res.status(404).json({ error: "Shop not found" });
-  const c = await query("SELECT id, name, phone, notes FROM contacts WHERE id = $1 AND org_id = $2", [req.params.contactId, req.user.org_id]);
+  const c = await query("SELECT id, name, phone, notes, email, contact_person FROM contacts WHERE id = $1 AND org_id = $2", [req.params.contactId, req.user.org_id]);
   if (!c.rows.length) return res.status(404).json({ error: "Shop not found" });
   const [visits, leads] = await Promise.all([
     query(
       `SELECT f.id, f.captured_at, f.temperature, f.products, f.note, f.transcript, f.transcript_en, f.voice_note_url, f.geo_lat, f.geo_lng,
-              u.id AS user_id, u.name AS user_name
+              f.dm_met, f.dm_name, f.dm_role, f.dm_meet_at, f.photos, u.id AS user_id, u.name AS user_name
        FROM field_captures f JOIN users u ON u.id = f.created_by
        WHERE f.org_id = $1 AND f.contact_id = $2 ORDER BY f.captured_at DESC LIMIT 200`,
       [req.user.org_id, req.params.contactId]

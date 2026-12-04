@@ -6,6 +6,8 @@ const { query } = require("../db/queries");
 const { requireAuth } = require("../lib/auth");
 const { postInboxItem } = require("../lib/inbox");
 const speech = require("../lib/speech");
+const fs = require("fs");
+const { normalizeMobile, isMobile, isEmail, MOBILE_ERROR } = require("../lib/phone");
 
 const router = express.Router();
 
@@ -16,20 +18,41 @@ function withFollowUp(capture) {
 }
 router.use(requireAuth);
 
-const UPLOAD_DIR = path.join(__dirname, "..", "..", "uploads", "voice-notes");
+const UPLOADS = path.join(__dirname, "..", "..", "uploads");
+const PHOTO_FIELDS = { board_photos: "board", software_photos: "software" };
 const storage = multer.diskStorage({
-  destination: UPLOAD_DIR,
-  filename: (req, file, cb) => cb(null, `${crypto.randomUUID()}${path.extname(file.originalname) || ".m4a"}`),
+  destination: (req, file, cb) => {
+    const dir = path.join(UPLOADS, PHOTO_FIELDS[file.fieldname] ? "photos" : "voice-notes");
+    fs.mkdir(dir, { recursive: true }, (err) => cb(err, dir));
+  },
+  filename: (req, file, cb) => cb(null, `${crypto.randomUUID()}${PHOTO_FIELDS[file.fieldname] ? ".jpg" : path.extname(file.originalname) || ".m4a"}`),
 });
-// 5MB is generous for a press-and-hold voice note - a field visit isn't a podcast.
-const upload = multer({ storage, limits: { fileSize: 5 * 1024 * 1024 } });
+// 5MB per file is generous: a press-and-hold voice note, or a photo the
+// phone has already shrunk to about 300 KB.
+const upload = multer({
+  storage,
+  limits: { fileSize: 5 * 1024 * 1024, files: 7 },
+  fileFilter: (req, file, cb) => {
+    if (PHOTO_FIELDS[file.fieldname] && !/^image\//.test(file.mimetype)) return cb(Object.assign(new Error("Photos must be images"), { status: 400 }));
+    cb(null, true);
+  },
+}).fields([{ name: "voice_note", maxCount: 1 }, { name: "board_photos", maxCount: 3 }, { name: "software_photos", maxCount: 3 }]);
+const DM_ROLES = ["Owner", "Partner", "Manager", "Accountant"];
+
+function removeFiles(req) {
+  Object.values(req.files || {}).flat().forEach((f) => fs.unlink(f.path, () => {}));
+}
 
 // The whole point of "three taps": contact + temperature + product chips
 // is the only required input, voice note and geotag are optional
 // enrichments on top. If no pipeline_card_id is given, a fresh card is
 // created in new_lead so a capture always has somewhere to live on the
 // board.
-router.post("/", upload.single("voice_note"), async (req, res) => {
+router.post("/", (req, res, next) => upload(req, res, (err) => {
+  if (!err) return next();
+  res.status(err.status || (err.code?.startsWith("LIMIT_") ? 400 : 500)).json({ error: err.code === "LIMIT_FILE_SIZE" ? "A file is larger than 5 MB" : err.code === "LIMIT_UNEXPECTED_FILE" ? "Up to 3 photos of each kind" : err.message });
+}), async (req, res) => {
+  const voiceFile = req.files?.voice_note?.[0] || null;
   const { contact_id, pipeline_card_id, temperature, geo_lat, geo_lng, client_id, captured_at } = req.body;
   const note = (req.body.note || "").trim() || null;
 
@@ -37,19 +60,44 @@ router.post("/", upload.single("voice_note"), async (req, res) => {
   // reply): return the copy already saved, change nothing.
   if (client_id) {
     const existing = await query("SELECT * FROM field_captures WHERE org_id = $1 AND client_id = $2", [req.user.org_id, client_id]);
-    if (existing.rows.length) return res.status(200).json(withFollowUp(existing.rows[0]));
+    if (existing.rows.length) { removeFiles(req); return res.status(200).json(withFollowUp(existing.rows[0])); }
   }
+  // Contact details and the decision maker, checked before anything is saved.
+  const bad = (msg) => { removeFiles(req); return res.status(400).json({ error: msg }); };
+  const b = req.body;
+  let contactPhone = null;
+  if (b.contact_phone != null && b.contact_phone !== "") {
+    contactPhone = normalizeMobile(b.contact_phone);
+    if (!isMobile(contactPhone)) return bad(MOBILE_ERROR);
+  }
+  const contactEmail = (b.contact_email || "").trim() || null;
+  if (contactEmail && !isEmail(contactEmail)) return bad("This email looks incomplete");
+  const contactPerson = (b.contact_person || "").trim().slice(0, 120) || null;
+  let dm = { met: null, name: null, role: null, phone: null, meet_at: null };
+  if (b.dm_met === "true" || b.dm_met === "yes") dm.met = true;
+  else if (b.dm_met === "false" || b.dm_met === "no") {
+    dm = { met: false, name: (b.dm_name || "").trim().slice(0, 120) || null, role: b.dm_role || null, phone: null, meet_at: null };
+    if (dm.role && !DM_ROLES.includes(dm.role)) return bad("dm_role must be one of " + DM_ROLES.join(", "));
+    if (b.dm_phone) { dm.phone = normalizeMobile(b.dm_phone); if (!isMobile(dm.phone)) return bad("Decision maker's " + MOBILE_ERROR.toLowerCase()); }
+    if (b.dm_meet_at) { if (Number.isNaN(Date.parse(b.dm_meet_at))) return bad("dm_meet_at is not a date"); dm.meet_at = b.dm_meet_at; }
+  } else if (b.dm_met) return bad("dm_met must be yes or no");
   let products = req.body.products;
   if (typeof products === "string") {
     try { products = JSON.parse(products); } catch { products = products.split(",").map((p) => p.trim()).filter(Boolean); }
   }
   products = Array.isArray(products) ? products : [];
 
-  if (!contact_id) return res.status(400).json({ error: "contact_id is required" });
+  if (!contact_id) return bad("contact_id is required");
   const contactOk = await query("SELECT 1 FROM contacts WHERE id = $1 AND org_id = $2", [contact_id, req.user.org_id]);
-  if (!contactOk.rows.length) return res.status(404).json({ error: "contact_id not found for this org" });
-  if (!["cold", "warm", "hot"].includes(temperature)) {
-    return res.status(400).json({ error: "temperature must be cold, warm, or hot" });
+  if (!contactOk.rows.length) { removeFiles(req); return res.status(404).json({ error: "contact_id not found for this org" }); }
+  if (!["cold", "warm", "hot"].includes(temperature)) return bad("temperature must be cold, warm, or hot");
+  // The latest details the salesperson confirmed at the shop win.
+  if (contactPhone || contactEmail || contactPerson) {
+    await query(
+      `UPDATE contacts SET phone = COALESCE($1, phone), email = COALESCE($2, email), contact_person = COALESCE($3, contact_person)
+       WHERE id = $4 AND org_id = $5`,
+      [contactPhone, contactEmail, contactPerson, contact_id, req.user.org_id]
+    );
   }
 
   let cardId = pipeline_card_id || null;
@@ -79,7 +127,8 @@ router.post("/", upload.single("voice_note"), async (req, res) => {
     cardId = rows[0].id;
   }
 
-  const voice_note_url = req.file ? `/uploads/voice-notes/${req.file.filename}` : null;
+  const voice_note_url = voiceFile ? `/uploads/voice-notes/${voiceFile.filename}` : null;
+  const photos = Object.entries(PHOTO_FIELDS).flatMap(([field, kind]) => (req.files?.[field] || []).map((f) => ({ kind, url: `/uploads/photos/${f.filename}` })));
 
   // A transcript the phone already got (online, from /voice/transcribe) comes
   // with the visit. One recorded offline gets its transcript here instead,
@@ -87,10 +136,9 @@ router.post("/", upload.single("voice_note"), async (req, res) => {
   let transcript = (req.body.transcript || "").trim() || null;
   let transcript_en = (req.body.transcript_en || "").trim() || null;
   let transcript_lang = req.body.transcript_lang || null;
-  if (req.file && !transcript && (await speech.isAvailable())) {
+  if (voiceFile && !transcript && (await speech.isAvailable())) {
     try {
-      const fs = require("fs");
-      const t = await speech.transcribe(fs.readFileSync(req.file.path), req.file.mimetype);
+      const t = await speech.transcribe(fs.readFileSync(voiceFile.path), voiceFile.mimetype);
       ({ transcript, transcript_en, transcript_lang } = t);
     } catch (err) {
       console.error("transcript on save failed:", err.message);
@@ -100,12 +148,14 @@ router.post("/", upload.single("voice_note"), async (req, res) => {
 
   const { rows: captureRows } = await query(
     `INSERT INTO field_captures (org_id, contact_id, pipeline_card_id, temperature, products, voice_note_url, geo_lat, geo_lng, created_by,
-                                 client_id, note, transcript, transcript_en, transcript_lang, captured_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15::timestamptz, now()))
+                                 client_id, note, transcript, transcript_en, transcript_lang, captured_at,
+                                 dm_met, dm_name, dm_role, dm_phone, dm_meet_at, photos)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15::timestamptz, now()), $16, $17, $18, $19, $20, $21)
      ON CONFLICT (org_id, client_id) WHERE client_id IS NOT NULL DO UPDATE SET note = field_captures.note
      RETURNING *`,
     [req.user.org_id, contact_id, cardId, temperature, products, voice_note_url, geo_lat || null, geo_lng || null, req.user.sub,
-     client_id || null, note, transcript, transcript_en, transcript_lang, when]
+     client_id || null, note, transcript, transcript_en, transcript_lang, when,
+     dm.met, dm.name, dm.role, dm.phone, dm.meet_at, JSON.stringify(photos)]
   );
   const capture = captureRows[0];
 
