@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.js";
 import { COLORS } from "../constants/theme.js";
 import ContactPicker from "../components/ContactPicker.jsx";
@@ -14,19 +14,42 @@ const label = { font: "600 12px Inter, sans-serif", letterSpacing: ".05em", text
 
 // The location is taken when the salesperson opens the visit form, after
 // Android has asked them once; refused or unavailable just means no tag.
+// Location is required to save a visit. It is read only while a visit is
+// being logged (when this screen opens, and again at Save), never in the
+// background. GPS works with no mobile data, so offline visits get it too.
+// state: finding | on | denied | unavailable
 function useLocation() {
   const [geo, setGeo] = useState(null);
   const [state, setState] = useState("finding");
-  useEffect(() => {
-    if (!navigator.geolocation) { setState("off"); return; }
+  const read = useCallback((maxAge = 120000) => new Promise((resolve) => {
+    if (!navigator.geolocation) { setState("unavailable"); resolve(null); return; }
+    setState((s) => (s === "on" ? s : "finding"));
     navigator.geolocation.getCurrentPosition(
-      (p) => { setGeo({ lat: p.coords.latitude, lng: p.coords.longitude }); setState("on"); },
-      () => setState("off"),
-      { timeout: 10000, maximumAge: 120000 }
+      (p) => { const g = { lat: p.coords.latitude, lng: p.coords.longitude, at: Date.now() }; setGeo(g); setState("on"); resolve(g); },
+      (e) => { setState(e.code === 1 ? "denied" : "unavailable"); resolve(null); },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: maxAge }
     );
-  }, []);
-  return { geo, state };
+  }), []);
+  useEffect(() => { read(); }, [read]);
+  return { geo, state, retry: () => read(0), fresh: () => read(60000) };
 }
+
+const LOCATION_WORDS = {
+  en: {
+    title: "Location is needed to save this visit",
+    denied: "Please turn on location so we can record where this visit happened. It keeps your visit history accurate and shows your team the ground you've covered. Location is taken only while you log a visit, never while you travel.",
+    unavailable: "We couldn't find your location just now. Step outside or near a window and try again — GPS works even without mobile data.",
+    settings: "If nothing happens, allow it in phone Settings › Apps › SoulvAI Sales › Permissions › Location.",
+    button: "Turn on location", retry: "Try again", finding: "Finding your location…",
+  },
+  ta: {
+    title: "இந்த வருகையைச் சேமிக்க இருப்பிடம் தேவை",
+    denied: "இந்த வருகை எங்கு நடந்தது என்று பதிவு செய்ய இருப்பிடத்தை இயக்கவும். இது உங்கள் வருகைப் பதிவுகளைச் சரியாக வைத்திருக்கும், உங்கள் பணியை அணிக்குக் காட்டும். வருகையைப் பதியும்போது மட்டுமே இருப்பிடம் எடுக்கப்படும், பயணத்தின்போது அல்ல.",
+    unavailable: "இப்போது உங்கள் இருப்பிடத்தைக் கண்டறிய முடியவில்லை. வெளியே அல்லது ஜன்னல் அருகே சென்று மீண்டும் முயலவும் — மொபைல் டேட்டா இல்லாமலும் GPS வேலை செய்யும்.",
+    settings: "எதுவும் நடக்கவில்லை என்றால்: Settings › Apps › SoulvAI Sales › Permissions › Location › Allow.",
+    button: "இருப்பிடத்தை இயக்கு", retry: "மீண்டும் முயல்", finding: "இருப்பிடம் கண்டறியப்படுகிறது…",
+  },
+};
 
 export default function CapturePage() {
   const online = useOnline();
@@ -110,14 +133,18 @@ export default function CapturePage() {
   }, [tx, contact, meeting, meetingUndone]);
 
   async function save() {
-    if (!contact || !temperature) return;
+    if (!contact || !temperature || !loc.geo) return;
+    // Where the visit is saved, not where the form was opened (the
+    // salesperson may have walked to the next shop). Falls back to the
+    // reading taken when the screen opened if GPS is slow right now.
+    const where = (await loc.fresh()) || loc.geo;
     await queueCapture({
       client_id: newId(),
       contact_id: contact.id,
       temperature,
       products,
       note: note.trim() || null,
-      geo: loc.geo,
+      geo: { lat: where.lat, lng: where.lng },
       voice: voice?.blob || null,
       transcript: tx?.state === "done" ? tx.transcript : null,
       transcript_en: tx?.state === "done" ? tx.transcript_en : null,
@@ -132,7 +159,8 @@ export default function CapturePage() {
     setContact(null); setTemperature(null); setProducts([]); clearVoice();
   }
 
-  const missing = !contact ? "Pick who you met" : !temperature ? "Tap Cold, Warm or Hot" : null;
+  const lw = LOCATION_WORDS[localStorage.getItem("ss_lang") === "ta" ? "ta" : "en"];
+  const missing = !contact ? "Pick who you met" : !temperature ? "Tap Cold, Warm or Hot" : !loc.geo ? (loc.state === "finding" ? lw.finding : "Turn on location to save") : null;
   const latest = today[0];
 
   return (
@@ -163,7 +191,7 @@ export default function CapturePage() {
         <section style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "8px", alignItems: "start" }}>
           <VoiceNoteRecorder onRecorded={onRecorded} />
           <div style={{ height: "64px", borderRadius: "12px", border: `1.5px solid ${COLORS.border}`, background: COLORS.cardBg, display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", padding: "0 8px", font: "600 14px Inter, sans-serif", textAlign: "center" }}>
-            {loc.state === "on" ? "Location ✓" : loc.state === "finding" ? "Finding location…" : "No location (not allowed or no GPS)"}
+            {loc.state === "on" ? "Location ✓" : loc.state === "finding" ? lw.finding : "Location off"}
           </div>
         </section>
       ) : (
@@ -218,6 +246,20 @@ export default function CapturePage() {
               </div>
             );
           })()}
+        </section>
+      )}
+
+      {(loc.state === "denied" || loc.state === "unavailable") && (
+        <section role="alert" style={{ background: "#FFF7E6", border: `1.5px solid ${COLORS.brass}`, borderRadius: "12px", padding: "12px 14px", display: "flex", flexDirection: "column", gap: "8px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "15px", fontWeight: 700 }}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={COLORS.ink} strokeWidth="2" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11z" /><circle cx="12" cy="10" r="2.5" /></svg>
+            {lw.title}
+          </div>
+          <div style={{ fontSize: "14px", lineHeight: 1.5 }}>{loc.state === "denied" ? lw.denied : lw.unavailable}</div>
+          <button type="button" onClick={loc.retry} style={{ height: "48px", borderRadius: "10px", border: "none", background: COLORS.ledgerGreen, color: COLORS.textOnAccent, font: "700 15px Inter, 'Noto Sans Tamil', sans-serif", cursor: "pointer" }}>
+            {loc.state === "denied" ? lw.button : lw.retry}
+          </button>
+          {loc.state === "denied" && <div style={{ fontSize: "12px", color: COLORS.inkSoft, lineHeight: 1.4 }}>{lw.settings}</div>}
         </section>
       )}
 

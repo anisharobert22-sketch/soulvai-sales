@@ -110,7 +110,7 @@ test("no cross-organization writes", async () => {
   assert.equal(v.status, 404);
 });
 
-test("owner report: admins only, own organization only, far locations flagged", async () => {
+test("owner report: whole org for admins, own data for others, every number has details", async () => {
   const a = await login("9000000001"); const b = await login("9000000002");
   const c = await call("/contacts", { method: "POST", token: a.token, body: { name: "Geo Shop", phone: "900" } });
   const visit = async (lat, lng, at) => {
@@ -139,7 +139,33 @@ test("owner report: admins only, own organization only, far locations flagged", 
   const u = await call("/auth/users", { method: "POST", token: a.token, body: { name: "Field One", phone: "9000000011", password: "pw-9000000011", role: "salesperson" } });
   assert.ok(u.status < 300, JSON.stringify(u.json));
   const field = await login("9000000011");
-  assert.equal((await call("/reports/owner", { token: field.token })).status, 403);
+  // a salesperson sees only their own numbers, even when asking for someone else's
+  const mine = await call(`/reports/owner?user_id=${a.user.id}`, { token: field.token });
+  assert.equal(mine.status, 200); assert.equal(mine.json.scope, "person");
+  assert.equal(mine.json.visits.length, 0); assert.deepEqual(mine.json.team.map((t) => t.user_id), [field.user.id]);
+  const fd = await call(`/reports/details?kind=visits&user_id=${a.user.id}`, { token: field.token });
+  assert.equal(fd.json.rows.length, 0);
+
+  // every number has rows behind it that match it
+  const o = r.json;
+  for (const [kind, n] of [["visits", o.kpis.visits], ["new_shops", o.kpis.new_shops], ["hot", o.kpis.hot], ["flags", o.kpis.location_flags], ["missed", o.kpis.followups_missed], ["due", o.kpis.followups_due], ["won", o.kpis.won]]) {
+    const d = await call(`/reports/details?kind=${kind}&from=${o.from}&to=${o.to}`, { token: a.token });
+    assert.equal(d.status, 200, kind); assert.equal(d.json.rows.length, n, kind);
+  }
+  const flagged = await call(`/reports/details?kind=flags&from=${o.from}&to=${o.to}`, { token: a.token });
+  assert.equal(flagged.json.rows[0].contact_name, "Geo Shop");
+  // per-person cell = that person's rows
+  const perMe = await call(`/reports/details?kind=hot&user_id=${a.user.id}&from=${o.from}&to=${o.to}`, { token: a.token });
+  assert.equal(perMe.json.rows.length, me.hot);
+  // stage bar
+  const st = o.pipeline.stages.find((x) => x.count > 0);
+  const sd = await call(`/reports/details?kind=stage&stage=${st.stage}`, { token: a.token });
+  assert.equal(sd.json.rows.length, st.count);
+  assert.equal((await call("/reports/details?kind=stage&stage=bogus", { token: a.token })).status, 400);
+  // shop history: all visits to the shop, by anyone in the org; other orgs get 404
+  const h = await call(`/reports/shop/${c.json.id}`, { token: field.token });
+  assert.equal(h.status, 200); assert.equal(h.json.visits.length, 3); assert.equal(h.json.contact.name, "Geo Shop");
+  assert.equal((await call(`/reports/shop/${c.json.id}`, { token: b.token })).status, 404);
 });
 
 test("a visit's reply carries the meeting time found in its transcript; follow-ups can be undone", async () => {

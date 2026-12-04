@@ -112,7 +112,7 @@ export function syncNow() {
   syncing = (async () => {
     try {
       for (const item of await allItems()) {
-        if (item.status === "sent") continue;
+        if (item.status === "sent" || item.status === "failed") continue;
         try {
           item.server_id = await sendOne(item);
           item.status = "sent";
@@ -126,6 +126,16 @@ export function syncNow() {
           if (item.kind === "capture" && captureHook) { try { await captureHook(item, res); } catch { /* never block the queue */ } }
         } catch (err) {
           item.error = err.message;
+          // Refused for good (bad data, not "no signal" or "logged out"):
+          // set it aside as failed, say why on the Me tab, and carry on, so
+          // one bad record never holds up the visits behind it.
+          const s = err.status;
+          if (s && s >= 400 && s < 500 && ![401, 403, 408, 425, 429].includes(s)) {
+            item.status = "failed";
+            await put(item);
+            notify();
+            continue;
+          }
           await put(item);
           notify();
           break;

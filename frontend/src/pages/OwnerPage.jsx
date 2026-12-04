@@ -5,10 +5,12 @@ import { api } from "../lib/api.js";
 import { getSocket } from "../lib/socket.js";
 import { COLORS, STAGE_LABELS, TEMPERATURE_STYLE } from "../constants/theme.js";
 import TempMark from "../components/TempMark.jsx";
+import DetailPanel from "../components/DetailPanel.jsx";
 
 // The owner's live view of the team: where visits happened, who did what,
-// the pipeline, and leads going stale. Admins only (the server refuses
-// anyone else). Refreshes by itself when any salesperson's visit arrives.
+// the pipeline, and leads going stale. Admins see the whole team; a
+// salesperson sees only their own numbers ("My numbers"). Every number opens
+// the records behind it. Refreshes by itself when any salesperson's visit arrives.
 
 const mono = "'IBM Plex Mono', monospace";
 const card = { background: COLORS.cardBg, border: `1px solid ${COLORS.border}`, borderRadius: "12px" };
@@ -92,6 +94,14 @@ export default function OwnerPage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState(null);
+  const [drill, setDrill] = useState(null);
+  const [isPhone, setIsPhone] = useState(() => window.matchMedia("(max-width: 640px)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 640px)");
+    const on = () => setIsPhone(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
 
   const load = useCallback(() => {
     const { from, to } = range(period);
@@ -126,13 +136,31 @@ export default function OwnerPage() {
   if (!data) return <div style={{ font: "500 15px Inter, sans-serif", color: COLORS.inkSoft }}>Loading the owner view…</div>;
 
   const k = data.kpis;
-  const kpis = [
-    ["Visits", k.visits, `by ${data.team.filter((t) => t.visits).length} salespeople`, COLORS.ink],
-    ["New shops", k.new_shops, "first-time visits", COLORS.ink],
-    ["Hot leads", k.hot, "marked Hot", k.hot ? COLORS.correction : COLORS.ink],
-    ["Follow-ups missed", k.followups_missed, "late and not done", k.followups_missed ? COLORS.correction : COLORS.ink],
-    ["Location flags", k.location_flags, `over ${data.rules.far_km} km from earlier visits`, k.location_flags ? COLORS.correction : COLORS.ink],
+  const isAdmin = data.scope !== "person";
+  const periodLabel = PERIODS.find((p) => p[0] === period)[1];
+  const open = (kind, title, extra = {}) => setDrill({ kind, title, periodLabel, ...extra });
+  const red = (n) => (n ? COLORS.correction : COLORS.ink);
+  const kpis = isAdmin ? [
+    ["visits", "Visits", k.visits, `by ${data.team.filter((t) => t.visits).length} salespeople`, COLORS.ink],
+    ["new_shops", "New shops", k.new_shops, "first-time visits", COLORS.ink],
+    ["hot", "Hot leads", k.hot, "marked Hot", red(k.hot)],
+    ["missed", "Follow-ups missed", k.followups_missed, "late and not done", red(k.followups_missed)],
+    ["flags", "Location flags", k.location_flags, `over ${data.rules.far_km} km from earlier visits`, red(k.location_flags)],
+  ] : [
+    ["visits", "Visits", k.visits, "saved by you", COLORS.ink],
+    ["new_shops", "New shops", k.new_shops, "first-time visits", COLORS.ink],
+    ["hot", "Hot leads", k.hot, "marked Hot", red(k.hot)],
+    ["due", "Follow-ups due", k.followups_due, "still to do", COLORS.ink],
+    ["missed", "Follow-ups missed", k.followups_missed, "late and not done", red(k.followups_missed)],
+    ["won", "Won", k.won, "deals closed", k.won ? COLORS.ledgerGreen : COLORS.ink],
   ];
+  // A table cell whose number opens the records behind it.
+  const cell = (n, kind, title, t, style = {}) => (
+    <td style={{ padding: "4px 6px" }}>
+      <button type="button" className="drill" onClick={() => open(kind, `${title} · ${t.name}`, { user_id: t.user_id })} aria-label={`${title}, ${t.name}: ${n}. Open details`}
+        style={{ ...num, width: "100%", minHeight: "44px", padding: "0 10px", border: "1.5px solid transparent", borderRadius: "8px", background: "transparent", ...style }}>{n}</button>
+    </td>
+  );
   const maxStage = Math.max(1, ...data.pipeline.stages.map((s) => s.count));
   const stageColor = (s) => (s === "closed_won" ? COLORS.ledgerGreen : s === "closed_lost" ? COLORS.correction : ["new_lead", "contacted"].includes(s) ? COLORS.inkSoft : "#7F5410");
   const pill = (on) => ({ minHeight: "44px", padding: "0 16px", borderRadius: "10px", border: `1.5px solid ${on ? COLORS.ink : COLORS.border}`, background: on ? COLORS.ink : COLORS.cardBg, color: on ? COLORS.textOnAccent : COLORS.ink, font: "600 14px Inter, sans-serif", cursor: "pointer" });
@@ -142,7 +170,7 @@ export default function OwnerPage() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "12px", minHeight: "100%", fontFamily: "Inter, sans-serif", color: COLORS.ink }}>
       <header style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px" }}>
-        <h1 style={{ margin: 0, font: "600 24px Fraunces, Georgia, serif", flex: "1 1 200px" }}>Owner view</h1>
+        <h1 style={{ margin: 0, font: "600 24px Fraunces, Georgia, serif", flex: "1 1 200px" }}>{isAdmin ? "Owner view" : "My numbers"}</h1>
         <div role="status" style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "13px", fontWeight: 600, color: error ? COLORS.correction : COLORS.ledgerGreen }}>
           <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 4, background: "currentColor" }} />
           {error ? "Not updating — check your connection" : data.visits[0] ? `Live · last visit ${ago(data.visits[0].captured_at)}` : "Live · no visits in this period yet"}
@@ -152,24 +180,29 @@ export default function OwnerPage() {
             <button key={id} type="button" aria-pressed={period === id} onClick={() => setPeriod(id)} style={{ height: "36px", padding: "0 14px", borderRadius: "7px", border: "none", background: period === id ? COLORS.cardBg : "transparent", color: COLORS.ink, font: "600 13px Inter, sans-serif", cursor: "pointer" }}>{label}</button>
           ))}
         </div>
-        <button type="button" onClick={exportExcel} style={{ height: "44px", padding: "0 16px", borderRadius: "10px", border: `1.5px solid ${COLORS.ledgerGreen}`, background: COLORS.cardBg, color: COLORS.ledgerGreen, font: "600 14px Inter, sans-serif", cursor: "pointer" }}>Download for Excel</button>
+        {isAdmin && !isPhone && <button type="button" onClick={exportExcel} style={{ height: "44px", padding: "0 16px", borderRadius: "10px", border: `1.5px solid ${COLORS.ledgerGreen}`, background: COLORS.cardBg, color: COLORS.ledgerGreen, font: "600 14px Inter, sans-serif", cursor: "pointer" }}>Download for Excel</button>}
       </header>
 
       <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(104px, 1fr))", gap: "8px" }}>
-        {kpis.map(([label, value, sub, color]) => (
-          <div key={label} style={{ ...card, padding: "10px 14px", display: "flex", flexDirection: "column", gap: "2px" }}>
+        {kpis.map(([kind, label, value, sub, color]) => (
+          <button key={kind} type="button" className="drill" onClick={() => open(kind, label)} aria-label={`${label}: ${value}, ${sub}. Open details`}
+            style={{ ...card, padding: "10px 14px", display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "2px", minHeight: "44px" }}>
             <span style={{ fontSize: "12px", fontWeight: 600, letterSpacing: ".04em", textTransform: "uppercase", color: COLORS.inkSoft }}>{label}</span>
             <span style={{ font: `600 26px ${mono}`, color }}>{value}</span>
             <span style={{ fontSize: "12px", color: COLORS.inkSoft }}>{sub}</span>
-          </div>
+          </button>
         ))}
       </section>
 
-      <nav role="tablist" aria-label="Reports" style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+      {isAdmin && <nav role="tablist" aria-label="Reports" style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
         {TABS.map(([id, label]) => (<button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} style={pill(tab === id)}>{label}</button>))}
-      </nav>
+      </nav>}
 
-      {tab === "map" && (
+      {!isAdmin && (
+        <div style={{ fontSize: "13px", color: COLORS.inkSoft }}>Tap any number to see the visits, follow-ups or deals behind it.</div>
+      )}
+
+      {isAdmin && tab === "map" && (
         <section style={{ flex: 1, display: "flex", flexWrap: "wrap", gap: "12px" }}>
           <div style={{ flex: "999 1 480px", minWidth: 0, display: "flex", flexDirection: "column", gap: "8px" }}>
             <div role="group" aria-label="Salesperson" style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
@@ -224,7 +257,7 @@ export default function OwnerPage() {
         </section>
       )}
 
-      {tab === "team" && (
+      {isAdmin && tab === "team" && (
         <section style={{ ...card, overflow: "auto", maxHeight: "calc(100vh - 300px)", minHeight: "200px" }}>
           <table style={{ width: "100%", minWidth: "760px", borderCollapse: "collapse", fontSize: "14px" }}>
             <thead><tr>
@@ -237,9 +270,9 @@ export default function OwnerPage() {
                   <th scope="row" style={{ textAlign: "left", padding: "14px", fontWeight: 700 }}>{t.name}
                     <div style={{ fontSize: "12px", fontWeight: 400, color: COLORS.inkSoft, textTransform: "capitalize" }}>{t.role}{t.last_visit_at ? ` · last visit ${ago(t.last_visit_at)}` : " · no visits in this period"}</div>
                   </th>
-                  <td style={{ ...num, fontWeight: 600 }}>{t.visits}</td><td style={num}>{t.new_shops}</td><td style={num}>{t.hot}</td><td style={num}>{t.followups_done}</td>
-                  <td style={{ ...num, fontWeight: 600, color: t.followups_missed ? COLORS.correction : COLORS.ink }}>{t.followups_missed}</td>
-                  <td style={num}>{t.won}</td>
+                  {cell(t.visits, "visits", "Visits", t, { fontWeight: 600 })}{cell(t.new_shops, "new_shops", "New shops", t)}{cell(t.hot, "hot", "Hot leads", t)}{cell(t.followups_done, "done", "Follow-ups done", t)}
+                  {cell(t.followups_missed, "missed", "Follow-ups missed", t, { fontWeight: 600, color: red(t.followups_missed) })}
+                  {cell(t.won, "won", "Won", t)}
                   <td style={{ ...num, fontSize: "14px" }}>{t.first_visit_at ? `${hm(t.first_visit_at)} – ${hm(t.last_visit_at)}` : "—"}</td>
                 </tr>
               ))}
@@ -248,18 +281,19 @@ export default function OwnerPage() {
         </section>
       )}
 
-      {tab === "pipe" && (
+      {isAdmin && tab === "pipe" && (
         <section style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
           <div style={{ ...card, flex: "999 1 420px", minWidth: 0, padding: "16px", display: "flex", flexDirection: "column", gap: "10px" }}>
             <div style={{ fontSize: "15px", fontWeight: 700 }}>Leads and value by stage (all open and closed leads)</div>
             {data.pipeline.stages.map((s) => (
-              <div key={s.stage} style={{ display: "grid", gridTemplateColumns: "minmax(90px, 120px) 1fr minmax(80px, 110px)", alignItems: "center", gap: "10px" }}>
+              <button key={s.stage} type="button" className="drill" onClick={() => open("stage", STAGE_LABELS[s.stage], { stage: s.stage })} aria-label={`${STAGE_LABELS[s.stage]}: ${s.count} leads, ${rupees(s.value)}. Open details`}
+                style={{ display: "grid", gridTemplateColumns: "minmax(90px, 120px) 1fr minmax(80px, 110px)", alignItems: "center", gap: "10px", minHeight: "44px", padding: "0 8px", border: "1.5px solid transparent", borderRadius: "8px", background: "transparent" }}>
                 <span style={{ fontSize: "13px", fontWeight: 600 }}>{STAGE_LABELS[s.stage]}</span>
                 <div style={{ height: "26px", background: COLORS.parchmentDeep, borderRadius: "6px", overflow: "hidden" }}>
                   <div style={{ height: "100%", minWidth: "34px", width: `${(s.count / maxStage) * 100}%`, background: stageColor(s.stage), display: "flex", alignItems: "center", paddingLeft: "8px", boxSizing: "border-box", color: COLORS.textOnAccent, font: `600 13px ${mono}` }}>{s.count}</div>
                 </div>
                 <span style={{ textAlign: "right", font: `500 13px ${mono}` }}>{rupees(s.value)}</span>
-              </div>
+              </button>
             ))}
             <div style={{ fontSize: "13px", color: COLORS.inkSoft }}>
               {data.pipeline.won_rate == null ? "No leads yet." : `Leads won: ${data.pipeline.won_rate}%`}{data.pipeline.avg_days_to_won != null ? ` · average ${data.pipeline.avg_days_to_won} days from first visit to won` : ""}
@@ -269,25 +303,29 @@ export default function OwnerPage() {
             <div style={{ fontSize: "15px", fontWeight: 700 }}>Why deals were lost</div>
             {data.pipeline.lost_reasons.length === 0 && <div style={{ fontSize: "14px", color: COLORS.inkSoft }}>No lost deals yet.</div>}
             {data.pipeline.lost_reasons.map((l) => (
-              <div key={l.reason} style={{ display: "flex", justifyContent: "space-between", gap: "10px", fontSize: "14px", paddingBottom: "8px", borderBottom: `1px solid ${COLORS.border}` }}><span>{l.reason}</span><span style={{ font: `600 14px ${mono}` }}>{l.n}</span></div>
+              <button key={l.reason} type="button" className="drill" onClick={() => open("lost", `Lost · ${l.reason}`, { reason: l.reason })} aria-label={`Lost because ${l.reason}: ${l.n}. Open details`}
+                style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", fontSize: "14px", minHeight: "44px", padding: "0 8px", border: "1.5px solid transparent", borderBottom: `1px solid ${COLORS.border}`, borderRadius: "8px", background: "transparent" }}><span>{l.reason}</span><span style={{ font: `600 14px ${mono}` }}>{l.n}</span></button>
             ))}
           </div>
         </section>
       )}
 
-      {tab === "stale" && (
+      {isAdmin && tab === "stale" && (
         <section style={{ ...card, padding: "16px", display: "flex", flexDirection: "column", gap: "8px" }}>
           <div style={{ fontSize: "15px", fontWeight: 700 }}>Open leads with no activity for {data.rules.stale_days}+ days</div>
           {data.stale_leads.length === 0 && <div style={{ fontSize: "14px", color: COLORS.inkSoft }}>None. Every open lead has been touched in the last {data.rules.stale_days} days.</div>}
           {data.stale_leads.map((s, i) => (
-            <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", minHeight: "44px", borderBottom: `1px solid ${COLORS.border}`, fontSize: "14px" }}>
+            <button key={i} type="button" className="drill" onClick={() => open("stale", `No activity for ${data.rules.stale_days}+ days`)} aria-label={`${s.contact_name}, ${s.days} days without activity. Open details`}
+              style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", minHeight: "44px", padding: "0 8px", border: "1.5px solid transparent", borderBottom: `1px solid ${COLORS.border}`, borderRadius: "8px", background: "transparent", fontSize: "14px" }}>
               <span><b>{s.contact_name}</b> · {s.user_name || "nobody assigned"} · {STAGE_LABELS[s.stage]}</span>
               <span style={{ font: `600 13px ${mono}`, color: COLORS.correction, whiteSpace: "nowrap" }}>{s.days} days</span>
-            </div>
+            </button>
           ))}
           <div style={{ fontSize: "13px", color: COLORS.inkSoft }}>Visits by town are waiting on the Google Maps decision (place names need it).</div>
         </section>
       )}
+
+      {drill && <DetailPanel request={drill} range={range(period)} isPhone={isPhone} onClose={() => setDrill(null)} />}
     </div>
   );
 }
