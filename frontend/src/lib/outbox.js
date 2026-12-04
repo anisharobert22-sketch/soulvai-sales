@@ -103,7 +103,7 @@ async function sendOne(item) {
         if (p.dm.meet_at) f.append("dm_meet_at", p.dm.meet_at);
       }
     }
-    (p.photos || []).forEach((ph, i) => f.append(ph.kind === "software" ? "software_photos" : "board_photos", ph.blob, `${ph.kind}-${i + 1}.jpg`));
+    (p.photos || []).forEach((ph, i) => f.append(ph.kind === "card" ? "card_photo" : ph.kind === "software" ? "software_photos" : "board_photos", ph.blob, `${ph.kind}-${i + 1}.jpg`));
     const res = await api.submitFieldCapture(f);
     item.response = res;
     return res.id;

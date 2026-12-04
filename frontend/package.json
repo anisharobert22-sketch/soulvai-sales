@@ -10,9 +10,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@capacitor-mlkit/text-recognition": "^8.2.2",
     "@capacitor/android": "^8.5.3",
     "@capacitor/app": "^8.1.2",
     "@capacitor/core": "^8.5.3",
+    "@capacitor/filesystem": "^8.1.6",
     "@capacitor/local-notifications": "^8.3.1",
     "@ebarooni/capacitor-calendar": "^8.12.1",
     "leaflet": "^1.9.4",

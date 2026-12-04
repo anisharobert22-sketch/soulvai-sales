@@ -240,6 +240,25 @@ test("contact mobile and email, decision maker, photos", async () => {
   assert.equal(hist.json.contact.contact_person, "Ravi"); assert.equal(hist.json.visits.find((x) => x.id === v.json.id).photos.length, 3);
 });
 
+test("business card: photo kept with the visit, reading needs a photo and says when it is off", async () => {
+  const { token } = await login("9000000001");
+  const c = await call("/contacts", { method: "POST", token, body: { name: "Card Test Stores" } });
+  const f = new FormData(); f.append("contact_id", c.json.id); f.append("temperature", "cold");
+  f.append("card_photo", new Blob([Buffer.from("\xff\xd8card")], { type: "image/jpeg" }), "card.jpg");
+  const v = await call("/field-captures", { method: "POST", token, form: f });
+  assert.equal(v.status, 201);
+  assert.deepEqual(v.json.photos.map((p) => p.kind), ["card"]);
+  const two = new FormData(); two.append("contact_id", c.json.id); two.append("temperature", "cold");
+  two.append("card_photo", new Blob(["a"], { type: "image/jpeg" }), "a.jpg"); two.append("card_photo", new Blob(["b"], { type: "image/jpeg" }), "b.jpg");
+  assert.equal((await call("/field-captures", { method: "POST", token, form: two })).status, 400);
+  assert.equal((await call("/voice/read-card", { method: "POST", token, form: new FormData() })).status, 400);
+  const rc = new FormData(); rc.append("card", new Blob([Buffer.from("\xff\xd8x")], { type: "image/jpeg" }), "c.jpg");
+  const r = await call("/voice/read-card", { method: "POST", token, form: rc });
+  assert.equal(r.status, 503); // no Google credentials on a test machine
+  assert.match(r.json.error, /Type the details/);
+  assert.equal((await call("/voice/read-card", { method: "POST", form: rc })).status, 401);
+});
+
 test("transcribe says plainly when transcripts are off", async () => {
   const { token } = await login("9000000001");
   const f = new FormData(); f.append("audio", new Blob([Buffer.from("x")], { type: "audio/webm" }), "a.webm");

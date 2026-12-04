@@ -5,7 +5,8 @@ import ContactPicker from "../components/ContactPicker.jsx";
 import TemperatureButtons from "../components/TemperatureButtons.jsx";
 import ProductChips from "../components/ProductChips.jsx";
 import VoiceNoteRecorder from "../components/VoiceNoteRecorder.jsx";
-import { allItems, newId, onChange, queueCapture } from "../lib/outbox.js";
+import { allItems, newId, onChange, queueCapture, queueContact, searchContactsOffline } from "../lib/outbox.js";
+import CardScan from "../components/CardScan.jsx";
 import { addMeeting, fmtMeeting, undoMeeting } from "../lib/meetings.js";
 import { isNative } from "../lib/native.js";
 import { useOnline } from "../lib/useOnline.js";
@@ -75,6 +76,27 @@ export default function CapturePage() {
   const [dm, setDm] = useState(NO_DM);
   const [dmMeeting, setDmMeeting] = useState(null); // { handle, calendar, when }
   const [photos, setPhotos] = useState(NO_PHOTOS);
+  const [cardPhoto, setCardPhoto] = useState(null);
+
+  // A scanned card: the same mobile number means the same shop; otherwise
+  // the shop is added (offline-safe, like "+ New").
+  async function findShopByMobile(mobile) {
+    let list = [];
+    try { list = navigator.onLine ? await api.searchContacts(mobile) : await searchContactsOffline(mobile); }
+    catch { list = await searchContactsOffline(mobile); }
+    return list.find((c) => normalizeMobile(c.phone || "") === mobile) || null;
+  }
+  async function applyCard(card) {
+    let c = card.match;
+    if (!c) {
+      const client_id = newId();
+      await queueContact({ client_id, name: card.company });
+      c = { id: "local:" + client_id, name: card.company, phone: "", pending: true };
+    }
+    setContact(c);
+    setDetails({ person: card.person || c.contact_person || "", mobile: card.mobile, email: card.email || c.email || "" });
+    setCardPhoto(card.photo);
+  }
 
   // Picking a shop fills in the details we already have for it.
   function pickContact(c) {
@@ -186,7 +208,7 @@ export default function CapturePage() {
       contact_email: details.email.trim() || null,
       contact_person: details.person.trim() || null,
       dm: { met: dm.met, name: dm.name.trim() || null, role: dm.role, phone: dm.phone || null, meet_at: dmWhen },
-      photos: [...photos.board.map((p) => ({ kind: "board", blob: p.blob })), ...photos.software.map((p) => ({ kind: "software", blob: p.blob }))],
+      photos: [...(cardPhoto ? [{ kind: "card", blob: cardPhoto }] : []), ...photos.board.map((p) => ({ kind: "board", blob: p.blob })), ...photos.software.map((p) => ({ kind: "software", blob: p.blob }))],
       // The phone already dealt with any meeting in this note (added it,
       // or the salesperson undid it), so the after-sync check skips it.
       followup_handled: tx?.state === "done",
@@ -194,7 +216,7 @@ export default function CapturePage() {
     setMessage(navigator.onLine ? `Saved: ${contact.name}` : `Saved on phone: ${contact.name}. It sends when signal returns.`);
     [...photos.board, ...photos.software].forEach((p) => URL.revokeObjectURL(p.url));
     setContact(null); setTemperature(null); setProducts([]); clearVoice();
-    setDetails({ person: "", mobile: "", email: "" }); setDm(NO_DM); setDmMeeting(null); setPhotos(NO_PHOTOS);
+    setDetails({ person: "", mobile: "", email: "" }); setDm(NO_DM); setDmMeeting(null); setPhotos(NO_PHOTOS); setCardPhoto(null);
   }
 
   const lw = LOCATION_WORDS[localStorage.getItem("ss_lang") === "ta" ? "ta" : "en"];
@@ -217,7 +239,14 @@ export default function CapturePage() {
 
       <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
         <div style={label}>Who did you meet?</div>
-        <ContactPicker selected={contact} onSelect={pickContact} />
+        {!contact && <CardScan onUse={applyCard} findShopByMobile={findShopByMobile} />}
+        <ContactPicker selected={contact} onSelect={(c) => { pickContact(c); if (!c) setCardPhoto(null); }} />
+        {contact && cardPhoto && (
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: COLORS.inkSoft }}>
+            <span style={{ flex: 1 }}>✓ Filled from the business card · card photo kept with this visit</span>
+            <button type="button" onClick={() => setCardPhoto(null)} style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px", border: `1.5px solid ${COLORS.border}`, background: COLORS.cardBg, font: "600 12px Inter, sans-serif", cursor: "pointer" }}>Remove photo</button>
+          </div>
+        )}
         {contact && <ContactDetails value={details} onChange={setDetails} />}
       </section>
 
