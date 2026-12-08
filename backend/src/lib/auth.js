@@ -2,7 +2,9 @@ const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 
 const JWT_SECRET = process.env.JWT_SECRET;
-const TOKEN_TTL = "12h";
+// The short login. Phones renew it in the background with a refresh token
+// (see routes/auth.js), so removing someone takes effect within an hour.
+const TOKEN_TTL = "1h";
 
 // This service's own auth - deliberately not sharing Accura's session
 // tokens. "Shares Accura's tokens and components" in the plan means
