@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { allItems } from "../lib/outbox.js";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/AuthContext.jsx";
 import { connectSocket } from "../lib/socket.js";
@@ -13,7 +14,15 @@ export default function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const [lang, setLang] = useState(() => localStorage.getItem("ss_lang") || "en");
-  const [phone, setPhone] = useState("");
+  const [phone, setPhone] = useState(() => localStorage.getItem("ss_last_phone") || "");
+  // Shown when a login ended on its own (removed, password reset, 60 days):
+  // say so plainly and how many visits are waiting on this phone.
+  const [ended] = useState(() => sessionStorage.getItem("ss_ended") === "1");
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    if (!ended) return;
+    allItems().then((items) => setWaiting(items.filter((i) => i.kind === "capture" && i.status !== "sent" && i.status !== "failed").length)).catch(() => {});
+  }, [ended]);
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
@@ -30,6 +39,7 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await login(phone.replace(/\s+/g, "").trim(), password);
+      localStorage.setItem("ss_last_phone", phone.replace(/\s+/g, "").trim());
       connectSocket();
       navigate("/capture");
     } catch (err) {
@@ -74,6 +84,12 @@ export default function LoginPage() {
               </button>
             </div>
           </div>
+          {ended && !error && (
+            <div role="status" style={{ fontSize: "14px", lineHeight: 1.45, padding: "10px 12px", borderRadius: "10px", background: "#FFF7E6", border: `1.5px solid ${COLORS.brass}`, color: COLORS.ink }}>
+              <b>{lang === "ta" ? "உங்கள் உள்நுழைவு முடிந்தது. மீண்டும் உள்நுழையவும்." : "Your login has ended. Please log in again."}</b>
+              {waiting > 0 && <div>{lang === "ta" ? `${waiting} பதிவுகள் இந்த போனில் பாதுகாப்பாக உள்ளன; உள்நுழைந்ததும் அனுப்பப்படும்.` : `${waiting} visit${waiting === 1 ? " is" : "s are"} safe on this phone and will send after you log in.`}</div>}
+            </div>
+          )}
           {error && <div role="alert" style={{ fontSize: "14px", color: COLORS.correction, fontWeight: 600 }}>{error}</div>}
           <button type="submit" disabled={loading || !phone || !password}
             style={{ marginTop: "8px", height: "56px", borderRadius: "14px", border: "none", background: !phone || !password ? COLORS.border : COLORS.ledgerGreen, color: !phone || !password ? COLORS.ink : COLORS.textOnAccent, font: `700 17px ${font}`, cursor: "pointer" }}>

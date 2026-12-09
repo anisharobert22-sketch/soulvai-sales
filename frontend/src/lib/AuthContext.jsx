@@ -34,15 +34,28 @@ export function AuthProvider({ children }) {
     if (session?.organization) applyOrgBranding(session.organization);
   }, [session]);
 
+  // The login ended (see api.js): show the login page. Unsent visits stay
+  // on the phone and send after logging in again.
+  useEffect(() => {
+    const ended = () => setSession(null);
+    window.addEventListener("ss:session-ended", ended);
+    return () => window.removeEventListener("ss:session-ended", ended);
+  }, []);
+
   const login = useCallback(async (phone, password) => {
-    const result = await api.login(phone, password);
+    const { refresh_token, ...result } = await api.login(phone, password);
     localStorage.setItem("ss_token", result.token);
+    localStorage.setItem("ss_refresh", refresh_token);
     localStorage.setItem("ss_session", JSON.stringify(result));
+    sessionStorage.removeItem("ss_ended");
     setSession(result);
     return result;
   }, []);
 
   const logout = useCallback(() => {
+    const refresh = localStorage.getItem("ss_refresh");
+    if (refresh) api.logout(refresh).catch(() => {}); // ends it on the server too; offline is fine
+    localStorage.removeItem("ss_refresh");
     localStorage.removeItem("ss_token");
     localStorage.removeItem("ss_session");
     setSession(null);

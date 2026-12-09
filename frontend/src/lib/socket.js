@@ -1,5 +1,5 @@
 import { io } from "socket.io-client";
-import { api } from "./api.js";
+import { api, renewLogin } from "./api.js";
 
 let socket = null;
 
@@ -11,7 +11,12 @@ export function connectSocket() {
   if (!token) return null;
   if (socket?.connected) return socket;
 
-  socket = io(api.API_BASE, { auth: { token }, transports: ["websocket", "polling"] });
+  // The login is read at every (re)connect, so a renewed one is used.
+  socket = io(api.API_BASE, { auth: (cb) => cb({ token: localStorage.getItem("ss_token") }), transports: ["websocket", "polling"] });
+  socket.on("connect_error", async (err) => {
+    if (!/expired|Missing auth/i.test(err.message)) return;
+    try { if (await renewLogin()) socket?.connect(); } catch { /* no signal; socket.io retries */ }
+  });
   return socket;
 }
 

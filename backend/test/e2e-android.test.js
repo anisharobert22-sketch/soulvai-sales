@@ -259,6 +259,60 @@ test("business card: photo kept with the visit, reading needs a photo and says w
   assert.equal((await call("/voice/read-card", { method: "POST", form: rc })).status, 401);
 });
 
+test("phone stays logged in: renew, rotate, copied token, removal and password reset end it", async () => {
+  const jwt = require("jsonwebtoken");
+  const admin = await login("9000000001");
+  // a fresh salesperson for this test
+  const mk = await call("/auth/users", { method: "POST", token: admin.token, body: { name: "Renew Test", phone: "9000000077", password: "pw-9000000077", role: "salesperson" } });
+  assert.equal(mk.status, 201);
+  const s1 = await login("9000000077");
+  assert.ok(s1.refresh_token && s1.refresh_token.length > 30);
+  const expired = jwt.sign({ sub: mk.json.id }, process.env.JWT_SECRET, { expiresIn: -10 });
+  assert.equal((await call("/contacts", { token: expired })).status, 401);
+
+  // renew: new login works, old refresh token is replaced
+  const r1 = await call("/auth/refresh", { method: "POST", body: { refresh_token: s1.refresh_token } });
+  assert.equal(r1.status, 200);
+  assert.notEqual(r1.json.refresh_token, s1.refresh_token);
+  assert.equal((await call("/contacts", { token: r1.json.token })).status, 200);
+  // the replaced token used again within a minute: refused, but nothing else ended
+  assert.equal((await call("/auth/refresh", { method: "POST", body: { refresh_token: s1.refresh_token } })).status, 401);
+  const r2 = await call("/auth/refresh", { method: "POST", body: { refresh_token: r1.json.refresh_token } });
+  assert.equal(r2.status, 200);
+  // a replaced token used again later = copied: every login of that person ends
+  await pool.query("UPDATE refresh_tokens SET revoked_at = now() - interval '5 minutes' WHERE token_hash = encode(sha256($1::bytea), 'hex')", [r1.json.refresh_token]);
+  assert.equal((await call("/auth/refresh", { method: "POST", body: { refresh_token: r1.json.refresh_token } })).status, 401);
+  assert.equal((await call("/auth/refresh", { method: "POST", body: { refresh_token: r2.json.refresh_token } })).status, 401);
+
+  // password reset ends phone logins
+  const s2 = await login("9000000077");
+  await call(`/auth/users/${mk.json.id}/reset-password`, { method: "POST", token: admin.token, body: { password: "pw-9000000077" } });
+  assert.equal((await call("/auth/refresh", { method: "POST", body: { refresh_token: s2.refresh_token } })).status, 401);
+  // an edit that keeps the role does not; a role change does
+  const s3 = await login("9000000077");
+  await call(`/auth/users/${mk.json.id}`, { method: "PATCH", token: admin.token, body: { name: "Renew Test 2", role: "salesperson" } });
+  const r3 = await call("/auth/refresh", { method: "POST", body: { refresh_token: s3.refresh_token } });
+  assert.equal(r3.status, 200);
+  await call(`/auth/users/${mk.json.id}`, { method: "PATCH", token: admin.token, body: { role: "cce" } });
+  assert.equal((await call("/auth/refresh", { method: "POST", body: { refresh_token: r3.json.refresh_token } })).status, 401);
+  // removal ends it
+  const s4 = await login("9000000077");
+  await call(`/auth/users/${mk.json.id}`, { method: "PATCH", token: admin.token, body: { active: false } });
+  assert.equal((await call("/auth/refresh", { method: "POST", body: { refresh_token: s4.refresh_token } })).status, 401);
+  // log out ends it; expiry ends it; nonsense is refused
+  await call(`/auth/users/${mk.json.id}`, { method: "PATCH", token: admin.token, body: { active: true } });
+  const s5 = await login("9000000077");
+  await call("/auth/logout", { method: "POST", body: { refresh_token: s5.refresh_token } });
+  assert.equal((await call("/auth/refresh", { method: "POST", body: { refresh_token: s5.refresh_token } })).status, 401);
+  const s6 = await login("9000000077");
+  await pool.query("UPDATE refresh_tokens SET expires_at = now() - interval '1 second' WHERE token_hash = encode(sha256($1::bytea), 'hex')", [s6.refresh_token]);
+  assert.equal((await call("/auth/refresh", { method: "POST", body: { refresh_token: s6.refresh_token } })).status, 401);
+  assert.equal((await call("/auth/refresh", { method: "POST", body: {} })).status, 401);
+  // only hashes are stored
+  const stored = await pool.query("SELECT count(*)::int n FROM refresh_tokens WHERE token_hash = $1", [s6.refresh_token]);
+  assert.equal(stored.rows[0].n, 0);
+});
+
 test("transcribe says plainly when transcripts are off", async () => {
   const { token } = await login("9000000001");
   const f = new FormData(); f.append("audio", new Blob([Buffer.from("x")], { type: "audio/webm" }), "a.webm");

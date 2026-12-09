@@ -4,7 +4,47 @@ function getToken() {
   return localStorage.getItem("ss_token");
 }
 
-async function request(path, { method = "GET", body, isMultipart = false } = {}) {
+// A phone stays logged in for 60 days: when the 1-hour login runs out, the
+// refresh token renews it quietly. Only one renewal runs at a time.
+let renewing = null;
+export function endSession() {
+  localStorage.removeItem("ss_token");
+  localStorage.removeItem("ss_refresh");
+  localStorage.removeItem("ss_session");
+  sessionStorage.setItem("ss_ended", "1");
+  window.dispatchEvent(new Event("ss:session-ended"));
+}
+// true: renewed. false: the login has ended (removed, password reset, 60
+// days unused). Throws when there is no signal - the login is kept.
+export function renewLogin() {
+  if (!renewing) {
+    renewing = (async () => {
+      const before = localStorage.getItem("ss_token");
+      const refresh_token = localStorage.getItem("ss_refresh");
+      if (!refresh_token) return false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const res = await fetch(`${API_BASE}/auth/refresh`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token }) });
+        if (res.ok) {
+          const r = await res.json();
+          localStorage.setItem("ss_token", r.token);
+          localStorage.setItem("ss_refresh", r.refresh_token);
+          return true;
+        }
+        if (res.status === 409) { // renewed at the same moment elsewhere
+          await new Promise((ok) => setTimeout(ok, 800));
+          if (localStorage.getItem("ss_token") !== before) return true;
+          continue;
+        }
+        return false;
+      }
+      return false;
+    })().finally(() => { renewing = null; });
+  }
+  return renewing;
+}
+
+async function request(path, opts = {}, retried = false) {
+  const { method = "GET", body, isMultipart = false } = opts;
   const headers = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -16,6 +56,13 @@ async function request(path, { method = "GET", body, isMultipart = false } = {})
     body: body ? (isMultipart ? body : JSON.stringify(body)) : undefined,
   });
 
+  if (res.status === 401 && token && !retried && !path.startsWith("/auth/login")) {
+    if (await renewLogin()) return request(path, opts, true);
+    endSession();
+    const err = new Error("Your login has ended. Please log in again.");
+    err.status = 401;
+    throw err;
+  }
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
     try {
@@ -33,6 +80,7 @@ async function request(path, { method = "GET", body, isMultipart = false } = {})
 export const api = {
   API_BASE,
   login: (phone, password) => request("/auth/login", { method: "POST", body: { phone, password } }),
+  logout: (refresh_token) => request("/auth/logout", { method: "POST", body: { refresh_token } }),
   listUsers: () => request("/auth/users"),
   createUser: (payload) => request("/auth/users", { method: "POST", body: payload }),
   updateUser: (id, payload) => request(`/auth/users/${id}`, { method: "PATCH", body: payload }),
