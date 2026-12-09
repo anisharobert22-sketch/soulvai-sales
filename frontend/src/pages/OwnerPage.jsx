@@ -6,6 +6,8 @@ import { getSocket } from "../lib/socket.js";
 import { COLORS, STAGE_LABELS, TEMPERATURE_STYLE } from "../constants/theme.js";
 import TempMark from "../components/TempMark.jsx";
 import DetailPanel from "../components/DetailPanel.jsx";
+import AlertsPanel, { BellButton, useAlerts } from "../components/AlertsPanel.jsx";
+import { useAuth } from "../lib/AuthContext.jsx";
 
 // The owner's live view of the team: where visits happened, who did what,
 // the pipeline, and leads going stale. Admins see the whole team; a
@@ -95,6 +97,14 @@ export default function OwnerPage() {
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [drill, setDrill] = useState(null);
+  const { user } = useAuth();
+  const [alerts, reloadAlerts] = useAlerts(user?.role === "admin");
+  // An alert tapped on the phone opens the owner view at ?alert=<id>.
+  const [bell, setBell] = useState(() => new URLSearchParams(window.location.search).get("alert") || null);
+  useEffect(() => {
+    if (bell && bell !== "open") api.markAlertSeen(bell).then(reloadAlerts).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [isPhone, setIsPhone] = useState(() => window.matchMedia("(max-width: 640px)").matches);
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 640px)");
@@ -124,11 +134,12 @@ export default function OwnerPage() {
   function exportExcel() {
     const label = PERIODS.find((p) => p[0] === period)[1].toLowerCase().replace(/\s+/g, "-");
     download(`soulvai-sales-visits-${label}.csv`, [
-      ["When", "Salesperson", "Shop", "Contact person", "Phone", "Email", "Decision maker met", "Decision maker", "Meet them at", "Photos", "Interest", "Products", "Notes", "Transcript (English)", "Latitude", "Longitude", "Location check", "First visit"],
+      ["When", "Salesperson", "Shop", "Contact person", "Phone", "Email", "Decision maker met", "Decision maker", "Meet them at", "Photos", "Interest", "Products", "Notes", "Transcript (English)", "Latitude", "Longitude", "Location check", "First visit", "Entered later", "Entered on"],
       ...visits.map((v) => [dayHm(v.captured_at), v.user_name, v.contact_name, v.contact_person, v.contact_phone, v.contact_email,
         v.dm_met === true ? "Yes" : v.dm_met === false ? "No" : "", [v.dm_name, v.dm_role, v.dm_phone].filter(Boolean).join(", "), v.dm_meet_at ? dayHm(v.dm_meet_at) : "",
         (v.photos || []).map((p) => `${api.API_BASE}${p.url}`).join(" "), TEMPERATURE_STYLE[v.temperature].label, (v.products || []).join("; "), v.note, v.transcript_en || v.transcript, v.geo_lat, v.geo_lng,
-        v.location === "far" ? `${v.far_km} km from earlier visits` : v.location === "ok" ? "Matches" : v.location === "first" ? "First located visit" : "No location", v.first_visit ? "Yes" : "No"]),
+        v.location === "far" ? `${v.far_km} km from earlier visits` : v.location === "ok" ? "Matches" : v.location === "first" ? "First located visit" : v.entered_later ? "Entered later (no location)" : "No location", v.first_visit ? "Yes" : "No",
+        v.entered_later ? "Yes" : "No", v.entered_later ? dayHm(v.created_at) : ""]),
       [], ["Salesperson", "Visits", "New shops", "Hot", "Follow-ups done", "Follow-ups missed", "Won", "First visit", "Last visit"],
       ...(data?.team || []).map((t) => [t.name, t.visits, t.new_shops, t.hot, t.followups_done, t.followups_missed, t.won, t.first_visit_at ? dayHm(t.first_visit_at) : "", t.last_visit_at ? dayHm(t.last_visit_at) : ""]),
     ]);
@@ -148,6 +159,7 @@ export default function OwnerPage() {
     ["hot", "Hot leads", k.hot, "marked Hot", red(k.hot)],
     ["missed", "Follow-ups missed", k.followups_missed, "late and not done", red(k.followups_missed)],
     ["dm_not_met", "! Decision maker not met", k.dm_not_met, "meet them again", k.dm_not_met ? "#7F5410" : COLORS.ink],
+    ["entered_later", "⏱ Entered later", k.entered_later, "visits typed in on a later day", k.entered_later ? "#7F5410" : COLORS.ink],
     ["flags", "Location flags", k.location_flags, `over ${data.rules.far_km} km from earlier visits`, red(k.location_flags)],
   ] : [
     ["visits", "Visits", k.visits, "saved by you", COLORS.ink],
@@ -156,6 +168,7 @@ export default function OwnerPage() {
     ["due", "Follow-ups due", k.followups_due, "still to do", COLORS.ink],
     ["missed", "Follow-ups missed", k.followups_missed, "late and not done", red(k.followups_missed)],
     ["won", "Won", k.won, "deals closed", k.won ? COLORS.ledgerGreen : COLORS.ink],
+    ["entered_later", "⏱ Entered later", k.entered_later, "typed in on a later day", k.entered_later ? "#7F5410" : COLORS.ink],
   ];
   // A table cell whose number opens the records behind it.
   const cell = (n, kind, title, t, style = {}) => (
@@ -174,6 +187,7 @@ export default function OwnerPage() {
     <div style={{ display: "flex", flexDirection: "column", gap: "12px", minHeight: "100%", fontFamily: "Inter, sans-serif", color: COLORS.ink }}>
       <header style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px" }}>
         <h1 style={{ margin: 0, font: "600 24px Fraunces, Georgia, serif", flex: "1 1 200px" }}>{isAdmin ? "Owner view" : "My numbers"}</h1>
+        {isAdmin && <BellButton unseen={alerts.unseen} onClick={() => setBell("open")} />}
         <div role="status" style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "13px", fontWeight: 600, color: error ? COLORS.correction : COLORS.ledgerGreen }}>
           <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 4, background: "currentColor" }} />
           {error ? "Not updating — check your connection" : data.visits[0] ? `Live · last visit ${ago(data.visits[0].captured_at)}` : "Live · no visits in this period yet"}
@@ -265,7 +279,7 @@ export default function OwnerPage() {
           <table style={{ width: "100%", minWidth: "760px", borderCollapse: "collapse", fontSize: "14px" }}>
             <thead><tr>
               <th scope="col" style={th("left")}>Salesperson</th>
-              {["Visits", "New shops", "Hot", "Follow-ups done", "Missed", "Won", "First – last visit"].map((h) => <th key={h} scope="col" style={th("right")}>{h}</th>)}
+              {["Visits", "New shops", "Hot", "Follow-ups done", "Missed", "Won", "⏱ Later", "First – last visit"].map((h) => <th key={h} scope="col" style={th("right")}>{h}</th>)}
             </tr></thead>
             <tbody>
               {data.team.map((t) => (
@@ -276,6 +290,7 @@ export default function OwnerPage() {
                   {cell(t.visits, "visits", "Visits", t, { fontWeight: 600 })}{cell(t.new_shops, "new_shops", "New shops", t)}{cell(t.hot, "hot", "Hot leads", t)}{cell(t.followups_done, "done", "Follow-ups done", t)}
                   {cell(t.followups_missed, "missed", "Follow-ups missed", t, { fontWeight: 600, color: red(t.followups_missed) })}
                   {cell(t.won, "won", "Won", t)}
+                  {cell(t.entered_later || 0, "entered_later", "Entered later", t, { fontWeight: (t.entered_later || 0) >= 3 ? 700 : 400, color: (t.entered_later || 0) >= 3 ? "#7F5410" : COLORS.ink })}
                   <td style={{ ...num, fontSize: "14px" }}>{t.first_visit_at ? `${hm(t.first_visit_at)} – ${hm(t.last_visit_at)}` : "—"}</td>
                 </tr>
               ))}
@@ -328,6 +343,10 @@ export default function OwnerPage() {
         </section>
       )}
 
+      {bell && isAdmin && (
+        <AlertsPanel data={alerts} reload={reloadAlerts} isPhone={isPhone} focusId={bell} onClose={() => { setBell(null); if (window.location.search) window.history.replaceState(null, "", window.location.pathname); }}
+          onOpen={(kind, title, extra) => { setBell(null); open(kind, title, extra); }} />
+      )}
       {drill && <DetailPanel request={drill} range={range(period)} isPhone={isPhone} onClose={() => setDrill(null)} />}
     </div>
   );

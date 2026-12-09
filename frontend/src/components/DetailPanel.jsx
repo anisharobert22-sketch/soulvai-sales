@@ -21,7 +21,17 @@ function downloadCsv(name, rows) {
   a.download = name; a.click(); URL.revokeObjectURL(a.href);
 }
 
+// "⏱ Entered later · 2 days after": a visit typed in on a later day.
+export function laterText(v) {
+  if (!v.entered_later) return null;
+  const visitDay = new Date(v.captured_at); visitDay.setHours(0, 0, 0, 0);
+  const enteredDay = new Date(v.created_at || Date.now()); enteredDay.setHours(0, 0, 0, 0);
+  const n = Math.max(1, Math.round((enteredDay - visitDay) / 86400000));
+  return `⏱ Entered later · ${n} day${n === 1 ? "" : "s"} after`;
+}
+
 function locationLine(v) {
+  if (v.entered_later) return { text: `${laterText(v)} · no location (not at the shop when entered)`, color: "#7F5410" };
   if (v.location === "far") return { text: `! Location is ${v.far_km} km from this shop's earlier visits — worth a call`, color: COLORS.correction };
   if (v.location === "ok") return { text: "✓ Location matches this shop's earlier visits", color: COLORS.ledgerGreen };
   if (v.location === "first") return { text: "First located visit to this shop", color: COLORS.inkSoft };
@@ -32,7 +42,7 @@ function locationLine(v) {
 function rowView(type, r) {
   if (type === "visits") return {
     when: dayHm(r.captured_at), shop: r.contact_name, who: r.user_name,
-    extra: [tempLabel(r.temperature), r.first_visit ? "first visit" : null, r.dm_met === false ? `! decision maker not met${r.dm_name || r.dm_role ? ` (${[r.dm_name, r.dm_role].filter(Boolean).join(", ")})` : ""}` : null,
+    extra: [tempLabel(r.temperature), r.first_visit ? "first visit" : null, laterText(r), r.dm_met === false ? `! decision maker not met${r.dm_name || r.dm_role ? ` (${[r.dm_name, r.dm_role].filter(Boolean).join(", ")})` : ""}` : null,
       r.photos?.length ? `${r.photos.length} photo${r.photos.length > 1 ? "s" : ""}` : null, r.location === "far" ? `! ${r.far_km} km from earlier visits` : null, r.location === "none" ? "no location" : null].filter(Boolean).join(" · "),
   };
   if (type === "followups") return {
