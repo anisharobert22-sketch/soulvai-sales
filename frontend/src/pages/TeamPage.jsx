@@ -55,44 +55,43 @@ export default function TeamPage() {
               key={u.id}
               data-testid={`agent-row-${u.id}`}
               style={{
+                // Wraps on a phone: who they are on top, the buttons on their
+                // own row underneath, so nothing overlaps or gets cut off.
                 display: "flex",
+                flexWrap: "wrap",
                 alignItems: "center",
-                gap: SPACE.md,
+                gap: `${SPACE.sm} ${SPACE.md}`,
                 padding: SPACE.md,
                 borderBottom: i < users.length - 1 ? `1px solid ${COLORS.border}` : "none",
                 opacity: u.active ? 1 : 0.55,
               }}
             >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ ...TYPE.body, fontWeight: 600 }}>
+              <div style={{ flex: "1 1 200px", minWidth: 0, display: "flex", flexDirection: "column", gap: "2px" }}>
+                <div style={{ ...TYPE.body, fontWeight: 600, lineHeight: 1.3 }}>
                   {u.name} {!u.active && <span style={{ ...TYPE.label, fontSize: "10px", color: COLORS.correction, marginLeft: SPACE.xs }}>Deactivated</span>}
                 </div>
-                <div style={{ ...TYPE.body, fontSize: "12.5px", color: COLORS.inkSoft }}>{u.phone}</div>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "4px 10px", lineHeight: 1.3 }}>
+                  <span style={{ ...TYPE.label, fontSize: "11px", color: COLORS.ledgerGreen, textTransform: "capitalize" }}>{u.role === "cce" ? "Customer care" : u.role}</span>
+                  <span style={{ ...TYPE.body, fontSize: "12.5px", color: COLORS.inkSoft, fontVariantNumeric: "tabular-nums" }}>{u.phone}</span>
+                  {u.role === "cce" && <span style={{ ...TYPE.body, fontSize: "11.5px", color: u.available ? COLORS.ledgerGreen : COLORS.inkSoft }}>{u.available ? "● Available" : "○ Away"}</span>}
+                </div>
               </div>
 
-              <div style={{ ...TYPE.label, fontSize: "11px", color: COLORS.ledgerGreen, textTransform: "capitalize", minWidth: "90px" }}>
-                {u.role}
-              </div>
-
-              <div style={{ ...TYPE.body, fontSize: "11.5px", color: u.available ? COLORS.ledgerGreen : COLORS.inkSoft, minWidth: "70px" }}>
-                {u.role === "cce" ? (u.available ? "Available" : "Away") : ""}
-              </div>
-
-              <div style={{ display: "flex", gap: SPACE.xs, flexShrink: 0, width: "300px", justifyContent: "flex-end" }}>
-                <SecondaryButton onClick={() => setEditing(u)} style={{ padding: "6px 10px", fontSize: "12px", minHeight: "auto" }}>
+              <div style={{ flex: "1 1 260px", display: "flex", flexWrap: "wrap", gap: SPACE.xs, justifyContent: "flex-end" }}>
+                <SecondaryButton onClick={() => setEditing(u)} style={{ padding: "0 14px", fontSize: "13px", minHeight: "44px" }}>
                   Edit
                 </SecondaryButton>
-                <SecondaryButton onClick={() => setResetting(u)} style={{ padding: "6px 10px", fontSize: "12px", minHeight: "auto" }}>
+                <SecondaryButton onClick={() => setResetting(u)} style={{ padding: "0 14px", fontSize: "13px", minHeight: "44px" }}>
                   Reset password
                 </SecondaryButton>
                 {u.id === user.id ? (
-                  <span style={{ ...TYPE.body, fontSize: "11.5px", color: COLORS.inkSoft, alignSelf: "center", width: "84px", textAlign: "center" }}>You</span>
+                  <span style={{ ...TYPE.body, fontSize: "12px", color: COLORS.inkSoft, alignSelf: "center", minWidth: "84px", textAlign: "center" }}>You</span>
                 ) : u.active ? (
-                  <DangerButton onClick={() => toggleActive(u)} style={{ padding: "6px 10px", fontSize: "12px", minHeight: "auto", width: "84px" }}>
+                  <DangerButton onClick={() => toggleActive(u)} style={{ padding: "0 14px", fontSize: "13px", minHeight: "44px", minWidth: "96px" }}>
                     Deactivate
                   </DangerButton>
                 ) : (
-                  <PrimaryButton onClick={() => toggleActive(u)} style={{ padding: "6px 10px", fontSize: "12px", minHeight: "auto", width: "84px" }}>
+                  <PrimaryButton onClick={() => toggleActive(u)} style={{ padding: "0 14px", fontSize: "13px", minHeight: "44px", minWidth: "96px" }}>
                     Reactivate
                   </PrimaryButton>
                 )}
