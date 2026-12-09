@@ -41,6 +41,7 @@ app.use("/inbox", inboxRoutes);
 app.use("/reminders", remindersRoutes);
 app.use("/voice", voiceRoutes);
 app.use("/reports", reportsRoutes);
+app.use("/alerts", require("./routes/alerts"));
 
 // Centralized so a route's thrown error becomes a clean 500 instead of an
 // unhandled-rejection crash - a stray null contact_id etc. shouldn't take

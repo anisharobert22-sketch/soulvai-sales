@@ -89,6 +89,7 @@ async function sendOne(item) {
     f.append("captured_at", p.captured_at);
     if (p.note) f.append("note", p.note);
     if (p.geo) { f.append("geo_lat", p.geo.lat); f.append("geo_lng", p.geo.lng); }
+    if (p.entered_later) f.append("entered_later", "true");
     if (p.transcript) { f.append("transcript", p.transcript); f.append("transcript_en", p.transcript_en || ""); f.append("transcript_lang", p.transcript_lang || ""); }
     if (p.voice) f.append("voice_note", p.voice, "voice-note.webm");
     if (p.contact_phone) f.append("contact_phone", p.contact_phone);

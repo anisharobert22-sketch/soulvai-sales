@@ -7,6 +7,7 @@ import ProductChips from "../components/ProductChips.jsx";
 import VoiceNoteRecorder from "../components/VoiceNoteRecorder.jsx";
 import { allItems, newId, onChange, queueCapture, queueContact, searchContactsOffline } from "../lib/outbox.js";
 import CardScan from "../components/CardScan.jsx";
+import WhenPicker, { NOW, dayLabel, whenIso } from "../components/WhenPicker.jsx";
 import { addMeeting, fmtMeeting, undoMeeting } from "../lib/meetings.js";
 import { isNative } from "../lib/native.js";
 import { useOnline } from "../lib/useOnline.js";
@@ -77,6 +78,8 @@ export default function CapturePage() {
   const [dmMeeting, setDmMeeting] = useState(null); // { handle, calendar, when }
   const [photos, setPhotos] = useState(NO_PHOTOS);
   const [cardPhoto, setCardPhoto] = useState(null);
+  const [when, setWhen] = useState(NOW);
+  const earlier = when.mode === "earlier";
 
   // A scanned card: the same mobile number means the same shop; otherwise
   // the shop is added (offline-safe, like "+ New").
@@ -191,19 +194,21 @@ export default function CapturePage() {
     // Where the visit is saved, not where the form was opened (the
     // salesperson may have walked to the next shop). Falls back to the
     // reading taken when the screen opened if GPS is slow right now.
-    const where = (await loc.fresh()) || loc.geo;
+    // An earlier-day visit has no location: the salesperson is not at the shop now.
+    const where = earlier ? null : (await loc.fresh()) || loc.geo;
     await queueCapture({
       client_id: newId(),
       contact_id: contact.id,
       temperature,
       products,
       note: note.trim() || null,
-      geo: { lat: where.lat, lng: where.lng },
+      geo: where ? { lat: where.lat, lng: where.lng } : null,
+      entered_later: earlier,
       voice: voice?.blob || null,
       transcript: tx?.state === "done" ? tx.transcript : null,
       transcript_en: tx?.state === "done" ? tx.transcript_en : null,
       transcript_lang: tx?.state === "done" ? tx.transcript_lang : null,
-      captured_at: new Date().toISOString(),
+      captured_at: whenIso(when),
       contact_phone: details.mobile,
       contact_email: details.email.trim() || null,
       contact_person: details.person.trim() || null,
@@ -213,7 +218,9 @@ export default function CapturePage() {
       // or the salesperson undid it), so the after-sync check skips it.
       followup_handled: tx?.state === "done",
     }, contact.name);
-    setMessage(navigator.onLine ? `Saved: ${contact.name}` : `Saved on phone: ${contact.name}. It sends when signal returns.`);
+    const forDay = earlier ? ` · ${dayLabel(when.daysAgo)}` : "";
+    setMessage(navigator.onLine ? `Saved: ${contact.name}${forDay}` : `Saved on phone: ${contact.name}${forDay}. It sends when signal returns.`);
+    setWhen(NOW);
     [...photos.board, ...photos.software].forEach((p) => URL.revokeObjectURL(p.url));
     setContact(null); setTemperature(null); setProducts([]); clearVoice();
     setDetails({ person: "", mobile: "", email: "" }); setDm(NO_DM); setDmMeeting(null); setPhotos(NO_PHOTOS); setCardPhoto(null);
@@ -225,7 +232,7 @@ export default function CapturePage() {
     : details.email && !isEmail(details.email) ? "Fix the email or leave it empty"
     : dm.met == null ? "Choose if you met the decision maker"
     : dmPhoneBad(dm) ? "Fix the decision maker's mobile or leave it empty"
-    : !temperature ? "Tap Cold, Warm or Hot" : !loc.geo ? (loc.state === "finding" ? lw.finding : "Turn on location to save") : null;
+    : !temperature ? "Tap Cold, Warm or Hot" : !earlier && !loc.geo ? (loc.state === "finding" ? lw.finding : "Turn on location to save") : null;
   const latest = today[0];
 
   return (
@@ -236,6 +243,11 @@ export default function CapturePage() {
           {online ? "Online" : "No signal · saving on phone"}
         </div>
       </header>
+
+      <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+        <div style={label}>When was the visit?</div>
+        <WhenPicker value={when} onChange={setWhen} />
+      </section>
 
       <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
         <div style={label}>Who did you meet?</div>
@@ -347,7 +359,14 @@ export default function CapturePage() {
         </section>
       )}
 
-      {(loc.state === "denied" || loc.state === "unavailable") && (
+      {earlier && (
+        <section role="status" style={{ display: "flex", gap: "10px", alignItems: "flex-start", padding: "10px 12px", borderRadius: "10px", background: "#FFF7E6", border: "1px solid #E2CDA4" }}>
+          <span aria-hidden="true" style={{ flex: "none", width: "26px", height: "26px", borderRadius: "13px", background: "#7F5410", color: COLORS.textOnAccent, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "13px" }}>⏱</span>
+          <span style={{ fontSize: "13px", lineHeight: 1.45 }}><b>No location needed.</b> You're not at the shop now, so this visit is saved as <b>"Entered later"</b> for your owner.</span>
+        </section>
+      )}
+
+      {!earlier && (loc.state === "denied" || loc.state === "unavailable") && (
         <section role="alert" style={{ background: "#FFF7E6", border: `1.5px solid ${COLORS.brass}`, borderRadius: "12px", padding: "12px 14px", display: "flex", flexDirection: "column", gap: "8px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "15px", fontWeight: 700 }}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={COLORS.ink} strokeWidth="2" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11z" /><circle cx="12" cy="10" r="2.5" /></svg>
@@ -363,7 +382,7 @@ export default function CapturePage() {
 
       <button type="button" onClick={save} disabled={!!missing}
         style={{ height: "56px", borderRadius: "14px", border: "none", background: missing ? COLORS.border : COLORS.ledgerGreen, color: missing ? COLORS.ink : COLORS.textOnAccent, font: "700 17px Inter, sans-serif", cursor: missing ? "not-allowed" : "pointer" }}>
-        {missing || "Save visit"}
+        {missing || (earlier ? `Save visit for ${dayLabel(when.daysAgo)}` : "Save visit")}
       </button>
       {message && <div role="status" style={{ fontSize: "13px", color: COLORS.ledgerGreen, fontWeight: 600 }}>{message}</div>}
 

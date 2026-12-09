@@ -145,17 +145,26 @@ router.post("/", (req, res, next) => upload(req, res, (err) => {
     }
   }
   const when = captured_at && !Number.isNaN(Date.parse(captured_at)) ? captured_at : null;
+  // A visit entered on a later day: up to 7 days back, never in the future,
+  // no location (the salesperson is not at the shop now).
+  const enteredLater = req.body.entered_later === "true" || req.body.entered_later === true;
+  if (enteredLater) {
+    const t = when ? Date.parse(when) : NaN;
+    if (Number.isNaN(t)) return bad("An earlier visit needs its date");
+    if (t > Date.now() + 5 * 60_000) return bad("An earlier visit can't be in the future");
+    if (t < Date.now() - 7 * 24 * 3600_000 - 60 * 60_000) return bad("Visits older than 7 days can't be entered. Ask your admin.");
+  }
 
   const { rows: captureRows } = await query(
     `INSERT INTO field_captures (org_id, contact_id, pipeline_card_id, temperature, products, voice_note_url, geo_lat, geo_lng, created_by,
                                  client_id, note, transcript, transcript_en, transcript_lang, captured_at,
-                                 dm_met, dm_name, dm_role, dm_phone, dm_meet_at, photos)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15::timestamptz, now()), $16, $17, $18, $19, $20, $21)
+                                 dm_met, dm_name, dm_role, dm_phone, dm_meet_at, photos, entered_later)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15::timestamptz, now()), $16, $17, $18, $19, $20, $21, $22)
      ON CONFLICT (org_id, client_id) WHERE client_id IS NOT NULL DO UPDATE SET note = field_captures.note
      RETURNING *`,
-    [req.user.org_id, contact_id, cardId, temperature, products, voice_note_url, geo_lat || null, geo_lng || null, req.user.sub,
+    [req.user.org_id, contact_id, cardId, temperature, products, voice_note_url, enteredLater ? null : geo_lat || null, enteredLater ? null : geo_lng || null, req.user.sub,
      client_id || null, note, transcript, transcript_en, transcript_lang, when,
-     dm.met, dm.name, dm.role, dm.phone, dm.meet_at, JSON.stringify(photos)]
+     dm.met, dm.name, dm.role, dm.phone, dm.meet_at, JSON.stringify(photos), enteredLater]
   );
   const capture = captureRows[0];
 

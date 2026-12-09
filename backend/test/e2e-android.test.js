@@ -8,6 +8,7 @@ const path = require("path");
 process.env.JWT_SECRET ||= "test-secret";
 process.env.SPEECH_DISABLED = "true";
 process.env.PORT = "0";
+process.env.ALERTS_CRON_TOKEN = "cron-test-token";
 const { server, start } = require("../src/server");
 const { findFollowUp } = require("../src/lib/speech");
 const { pool } = require("../src/db/pool");
@@ -311,6 +312,91 @@ test("phone stays logged in: renew, rotate, copied token, removal and password r
   // only hashes are stored
   const stored = await pool.query("SELECT count(*)::int n FROM refresh_tokens WHERE token_hash = $1", [s6.refresh_token]);
   assert.equal(stored.rows[0].n, 0);
+});
+
+test("visit entered on a later day: up to 7 days, no location, counted per person", async () => {
+  const { token, user } = await login("9000000001");
+  const c = await call("/contacts", { method: "POST", token, body: { name: "Later Stores", phone: "9443177001" } });
+  const visit = (when, extra = {}) => { const f = new FormData(); f.append("contact_id", c.json.id); f.append("temperature", "warm");
+    f.append("entered_later", "true"); if (when) f.append("captured_at", when); Object.entries(extra).forEach(([k, v]) => f.append(k, v));
+    return call("/field-captures", { method: "POST", token, form: f }); };
+  const day = 86400000;
+  assert.equal((await visit(null)).status, 400);
+  assert.equal((await visit(new Date(Date.now() + 3600000).toISOString())).status, 400);
+  const old = await visit(new Date(Date.now() - 8 * day).toISOString());
+  assert.equal(old.status, 400); assert.match(old.json.error, /older than 7 days/);
+  const ok = await visit(new Date(Date.now() - 2 * day).toISOString(), { geo_lat: "10.5", geo_lng: "79.1" });
+  assert.equal(ok.status, 201);
+  assert.equal(ok.json.entered_later, true);
+  assert.equal(ok.json.geo_lat, null); // location ignored for a later entry
+  // an offline visit sent late is NOT an earlier-day entry and keeps its time
+  const off = new FormData(); off.append("contact_id", c.json.id); off.append("temperature", "cold"); off.append("captured_at", new Date(Date.now() - 9 * day).toISOString());
+  const o = await call("/field-captures", { method: "POST", token, form: off });
+  assert.equal(o.status, 201); assert.equal(o.json.entered_later, false);
+  const from = new Date(Date.now() - 30 * day).toISOString(), to = new Date(Date.now() + 60000).toISOString();
+  const rep = await call(`/reports/owner?from=${from}&to=${to}`, { token });
+  assert.ok(rep.json.kpis.entered_later >= 1);
+  const me = rep.json.team.find((t) => t.user_id === user.id);
+  assert.equal(me.entered_later, rep.json.kpis.entered_later);
+  const det = await call(`/reports/details?kind=entered_later&from=${from}&to=${to}`, { token });
+  assert.equal(det.json.rows.length, rep.json.kpis.entered_later);
+  assert.ok(det.json.rows.every((r) => r.entered_later && r.created_at));
+  // later entries are not counted as "no location"
+  assert.ok(!det.json.rows.some((r) => r.location === "none"));
+});
+
+test("alerts: the five kinds are found once each, pushed to nobody without phones, and the list/seen/settings work", async () => {
+  const { findAlerts } = require("../src/lib/alerts");
+  const admin = await login("9000000001");
+  const org = (await pool.query("SELECT org_id FROM users WHERE phone = '9000000001'")).rows[0].org_id;
+  const sp = await call("/auth/users", { method: "POST", token: admin.token, body: { name: "Idle Ravi", phone: "9000000088", password: "pw-9000000088", role: "salesperson" } });
+  const now = new Date("2026-12-09T08:30:00Z"); // Wed 14:00 India time
+  const c = (await pool.query("INSERT INTO contacts (org_id, name, phone) VALUES ($1, 'Alert Stores', '9443199001') RETURNING id", [org])).rows[0].id;
+  await pool.query("INSERT INTO follow_up_reminders (org_id, contact_id, assigned_to, due_at) VALUES ($1, $2, $3, $4)", [org, c, sp.json.id, new Date(now - 2 * 3600000)]);
+  await pool.query("INSERT INTO follow_up_reminders (org_id, contact_id, assigned_to, due_at) VALUES ($1, $2, $3, $4)", [org, c, sp.json.id, new Date(now - 10 * 60000)]); // only 10 min late: not yet
+  await pool.query("INSERT INTO pipeline_cards (org_id, contact_id, temperature, last_activity_at) VALUES ($1, $2, 'hot', $3)", [org, c, new Date(now - 4 * 86400000)]);
+  await pool.query("INSERT INTO field_captures (org_id, contact_id, temperature, created_by, captured_at, created_at, geo_lat, geo_lng) VALUES ($1, $2, 'warm', $3, $4, $4, 10.787, 79.138)", [org, c, admin.user.id, new Date(now - 3 * 86400000)]);
+  await pool.query("INSERT INTO field_captures (org_id, contact_id, temperature, created_by, captured_at, created_at, geo_lat, geo_lng, dm_met, dm_name, dm_role, dm_meet_at) VALUES ($1, $2, 'warm', $3, $4, $4, 10.810, 79.138, false, 'Murugan', 'Owner', $5)",
+    [org, c, admin.user.id, new Date(now - 3600000), new Date("2026-12-09T10:30:00Z")]);
+  const found = await findAlerts(org, now);
+  const kinds = found.map((a) => a.kind);
+  for (const k of ["missed", "hot_cold", "idle", "dm_today", "location_flag"]) assert.ok(kinds.includes(k), `expected a ${k} alert, got ${kinds}`);
+  assert.equal(found.filter((a) => a.kind === "missed" && a.body.includes("Alert Stores")).length, 1); // the 10-min-late one is not yet missed
+  assert.ok(found.find((a) => a.kind === "idle" && a.body.startsWith("Idle Ravi")));
+  assert.ok(!found.some((a) => a.kind === "idle" && a.body.startsWith("A OrgA"))); // admins are not "idle"
+  assert.match(found.find((a) => a.kind === "dm_today").body, /Murugan \(Owner\) at Alert Stores 16:00/);
+  assert.ok(found.some((a) => a.kind === "location_flag" && /Alert Stores 2\.6 km/.test(a.body)), found.filter((a) => a.kind === "location_flag").map((a) => a.body).join(" | "));
+  // before 13:00 nobody is idle; on Sunday nobody is idle; before 08:30 no decision-maker list
+  assert.ok(!(await findAlerts(org, new Date("2026-12-09T06:00:00Z"))).some((a) => a.kind === "idle"));
+  assert.ok(!(await findAlerts(org, new Date("2026-12-13T08:30:00Z"))).some((a) => a.kind === "idle"));
+  assert.ok(!(await findAlerts(org, new Date("2026-12-09T02:00:00Z"))).some((a) => a.kind === "dm_today"));
+
+  // the scheduler's call: needs the token; stores each alert once
+  assert.equal((await call("/alerts/run", { method: "POST" })).status, 401);
+  const run = async () => (await fetch(base + "/alerts/run", { method: "POST", headers: { "x-alerts-token": "cron-test-token" } })).json();
+  const r1 = await run(); const r2 = await run();
+  assert.ok(r1.created >= 1); assert.equal(r2.created, 0);
+
+  // the bell list, seen, settings; salespeople can't see alerts; other org can't mark them
+  const list = await call("/alerts", { token: admin.token });
+  assert.ok(list.json.unseen >= 1);
+  const first = list.json.alerts[0];
+  assert.equal((await call(`/alerts/${first.id}/seen`, { method: "POST", token: admin.token })).status, 200);
+  assert.equal((await call("/alerts", { token: admin.token })).json.unseen, list.json.unseen - 1);
+  const b = await login("9000000002");
+  assert.equal((await call(`/alerts/${first.id}/seen`, { method: "POST", token: b.token })).status, 404);
+  const spl = await login("9000000088");
+  assert.equal((await call("/alerts", { token: spl.token })).status, 403);
+  assert.equal((await call("/alerts/settings", { method: "PUT", token: admin.token, body: { kinds: { idle: false } } })).status, 200);
+  assert.equal((await call("/alerts/settings", { token: admin.token })).json.kinds.idle, false);
+  assert.ok(!(await call("/alerts", { token: admin.token })).json.alerts.some((a) => a.kind === "idle"));
+  assert.equal((await call("/alerts/settings", { method: "PUT", token: admin.token, body: { kinds: { bogus: true } } })).status, 400);
+  // phones: subscribe/unsubscribe; push stays off without keys
+  assert.equal((await call("/alerts/subscribe", { method: "POST", token: admin.token, body: { subscription: { endpoint: "https://push.example/abc", keys: { p256dh: "k", auth: "a" } } } })).status, 201);
+  assert.equal((await call("/alerts/settings", { token: admin.token })).json.devices, 1);
+  assert.equal((await call("/alerts/vapid-public", { token: admin.token })).status, 503);
+  await call("/alerts/unsubscribe", { method: "POST", token: admin.token, body: { endpoint: "https://push.example/abc" } });
+  assert.equal((await call("/alerts/settings", { token: admin.token })).json.devices, 0);
 });
 
 test("transcribe says plainly when transcripts are off", async () => {

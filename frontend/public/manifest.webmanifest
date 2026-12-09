@@ -1,0 +1,14 @@
+{
+  "name": "SoulvAI Sales",
+  "short_name": "SoulvAI Sales",
+  "description": "Visits, leads, follow-ups and owner alerts for SoulvAI's team.",
+  "start_url": "./owner",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F2E9D8",
+  "theme_color": "#1F5D46",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

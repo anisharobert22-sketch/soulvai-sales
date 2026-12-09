@@ -113,5 +113,12 @@ export const api = {
   getReportDetails: (params) => request(`/reports/details?${new URLSearchParams(Object.fromEntries(Object.entries(params).filter(([, v]) => v != null && v !== "")))}`),
   getShopHistory: (contactId) => request(`/reports/shop/${contactId}`),
   transcribe: (formData) => request("/voice/transcribe", { method: "POST", body: formData, isMultipart: true }),
+  getAlerts: () => request("/alerts"),
+  markAlertSeen: (id) => request(`/alerts/${id}/seen`, { method: "POST" }),
+  getAlertSettings: () => request("/alerts/settings"),
+  saveAlertSettings: (kinds) => request("/alerts/settings", { method: "PUT", body: { kinds } }),
+  alertsVapidKey: () => request("/alerts/vapid-public"),
+  subscribePush: (subscription) => request("/alerts/subscribe", { method: "POST", body: { subscription } }),
+  unsubscribePush: (endpoint) => request("/alerts/unsubscribe", { method: "POST", body: { endpoint } }),
   readCard: (formData) => request("/voice/read-card", { method: "POST", body: formData, isMultipart: true }),
 };
